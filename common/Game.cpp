@@ -62,6 +62,7 @@ bool Game::markNumber(int number) {
                 if (marked[row][column]) {
                     return false;
                 }
+
                 marked[row][column] = true;
                 return true;
             }

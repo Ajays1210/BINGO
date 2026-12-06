@@ -12,10 +12,14 @@ int main() {
     
     std::cout << "\nEnter the five numbers from the first diagonal: ";
 
-    for (int i = 0; i < 5; ++i) {
-        std::cin >> number;
-        game.markNumber(number);
-    }
+	for (int i = 0; i < 5; ++i) {
+		std::cin >> number;
+
+		if (!game.markNumber(number)) {
+			std::cout << "Invalid or already marked number. Try again.\n";
+			--i;
+		}
+	}
 
     std::cout << "\nCompleted diagonals: "
               << game.countCompletedDiagonals() << std::endl;
