@@ -1,256 +1,380 @@
 
 #include <iostream>
-#include <sys/socket.h>
-#include <netinet/in.h>
-#include <arpa/inet.h>
-#include <unistd.h>
 #include <string>
+#include <sstream>
 #include <cstring>
+#include <cerrno>
 #include <poll.h>
-#include <exception>
+#include <unistd.h>
+#include <arpa/inet.h>
+#include <sys/socket.h>
 
 #include "../common/Game.h"
+#include "../common/Protocol.h"
+
+constexpr int PORT = 4000;
+constexpr int PLAYER_COUNT = 2;
+constexpr int BUFFER_SIZE = 1024;
+
+bool sendAll(int socketFd, const std::string& message) {
+    std::size_t totalSent = 0;
+
+    while (totalSent < message.size()) {
+        ssize_t sent = send(
+            socketFd,
+            message.data() + totalSent,
+            message.size() - totalSent,
+            MSG_NOSIGNAL
+        );
+
+        if (sent <= 0) {
+            return false;
+        }
+
+        totalSent += static_cast<std::size_t>(sent);
+    }
+
+    return true;
+}
+
+bool sendLine(int socketFd, const std::string& message) {
+    return sendAll(socketFd, Protocol::makeMessage(message));
+}
+
+bool broadcast(
+    const int clientSockets[PLAYER_COUNT],
+    const std::string& message
+) {
+    bool success = true;
+
+    for (int i = 0; i < PLAYER_COUNT; ++i) {
+        if (clientSockets[i] >= 0) {
+            if (!sendLine(clientSockets[i], message)) {
+                success = false;
+            }
+        }
+    }
+
+    return success;
+}
+
+std::string createBoardMessage(const Game& game) {
+    std::string message = "BOARD:";
+
+    const auto& board = game.getBoard();
+
+    for (std::size_t i = 0; i < board.size(); ++i) {
+        message += std::to_string(board[i]);
+
+        if (i + 1 < board.size()) {
+            message += ",";
+        }
+    }
+
+    return message;
+}
+
+bool parseMove(const std::string& text, int& number) {
+    if (text.empty()) {
+        return false;
+    }
+
+    try {
+        std::size_t position = 0;
+        number = std::stoi(text, &position);
+
+        return position == text.size();
+    } catch (...) {
+        return false;
+    }
+}
 
 int main() {
-    // ---------- Create server socket ----------
     int serverSocket = socket(AF_INET, SOCK_STREAM, 0);
 
-    if (serverSocket == -1) {
-        std::cerr << "Socket creation failed!\n";
+    if (serverSocket < 0) {
+        std::cerr << "Socket creation failed.\n";
         return 1;
     }
 
     int reuseAddress = 1;
-    setsockopt(serverSocket, SOL_SOCKET, SO_REUSEADDR,
-               &reuseAddress, sizeof(reuseAddress));
 
-    // ---------- Create both player boards ----------
-    Game player1Game;
-    Game player2Game;
+    if (setsockopt(
+            serverSocket,
+            SOL_SOCKET,
+            SO_REUSEADDR,
+            &reuseAddress,
+            sizeof(reuseAddress)) < 0) {
+        std::cerr << "SO_REUSEADDR failed.\n";
+        close(serverSocket);
+        return 1;
+    }
 
-    std::cout << "\nPlayer 1 board:\n";
-    player1Game.displayBoard();
-
-    std::cout << "\nPlayer 2 board:\n";
-    player2Game.displayBoard();
-
-    // ---------- Configure server address ----------
-    struct sockaddr_in serverAddress{};
-
+    sockaddr_in serverAddress{};
     serverAddress.sin_family = AF_INET;
-    serverAddress.sin_port = htons(4000);
-    inet_pton(AF_INET, "127.0.0.1", &serverAddress.sin_addr);
+    serverAddress.sin_addr.s_addr = INADDR_ANY;
+    serverAddress.sin_port = htons(PORT);
 
-    // ---------- Bind socket ----------
-    if (bind(serverSocket,
-             reinterpret_cast<struct sockaddr*>(&serverAddress),
-             sizeof(serverAddress)) == -1) {
-        std::cerr << "Bind failed!\n";
+    if (bind(
+            serverSocket,
+            reinterpret_cast<sockaddr*>(&serverAddress),
+            sizeof(serverAddress)) < 0) {
+        std::cerr << "Bind failed. Is the port already in use?\n";
         close(serverSocket);
         return 1;
     }
 
-    std::cout << "Server address bound successfully!\n";
-
-    // ---------- Start listening ----------
-    if (listen(serverSocket, 5) == -1) {
-        std::cerr << "Listen failed!\n";
+    if (listen(serverSocket, PLAYER_COUNT) < 0) {
+        std::cerr << "Listen failed.\n";
         close(serverSocket);
         return 1;
     }
 
-    std::cout << "Server is listening...\n";
+    std::cout << "BINGO server waiting for two players on port "
+              << PORT << "...\n";
 
-    // ---------- Accept two clients ----------
-    int clientSockets[2];
-    struct pollfd clientPolls[2]{};
+    int clientSockets[PLAYER_COUNT] = {-1, -1};
 
-    for (int i = 0; i < 2; ++i) {
-        std::cout << "Waiting for Player " << i + 1 << "...\n";
+    for (int i = 0; i < PLAYER_COUNT; ++i) {
+        sockaddr_in clientAddress{};
+        socklen_t clientLength = sizeof(clientAddress);
 
-        clientSockets[i] = accept(serverSocket, nullptr, nullptr);
+        clientSockets[i] = accept(
+            serverSocket,
+            reinterpret_cast<sockaddr*>(&clientAddress),
+            &clientLength
+        );
 
-        if (clientSockets[i] == -1) {
-            std::cerr << "Accept failed!\n";
+        if (clientSockets[i] < 0) {
+            std::cerr << "Client connection failed.\n";
 
-            for (int j = 0; j < i; ++j) {
-                close(clientSockets[j]);
+            for (int j = 0; j < PLAYER_COUNT; ++j) {
+                if (clientSockets[j] >= 0) {
+                    close(clientSockets[j]);
+                }
             }
 
             close(serverSocket);
             return 1;
         }
 
-        clientPolls[i].fd = clientSockets[i];
-        clientPolls[i].events = POLLIN;
+        sendLine(clientSockets[i], "WELCOME:" + std::to_string(i + 1));
 
-        std::cout << "Player " << i + 1 << " connected!\n";
+        std::cout << "Player " << i + 1 << " connected.\n";
+
+        if (i == 0) {
+            sendLine(clientSockets[i], "WAITING_FOR_PLAYER_2");
+        }
     }
 
-    // ---------- Prepare game state ----------
-    std::string messageBuffers[2];
-    char receiveBuffer[1024];
+    Game playerGames[PLAYER_COUNT];
 
-    bool calledNumbers[26] = {};
+    bool calledNumbers[26]{};
+    bool rematchVotes[PLAYER_COUNT]{};
+
     int currentPlayer = 1;
+    int numbersCalled = 0;
+
+    bool gameRunning = true;
     bool gameOver = false;
 
-    // ---------- Monitor both clients ----------
-    while (!gameOver) {
-        int pollResult = poll(clientPolls, 2, -1);
+    std::string receivedData[PLAYER_COUNT];
 
-        if (pollResult == -1) {
-            std::cerr << "Poll failed!\n";
+    for (int i = 0; i < PLAYER_COUNT; ++i) {
+        sendLine(clientSockets[i], createBoardMessage(playerGames[i]));
+    }
+
+    broadcast(clientSockets, "TURN:1");
+
+    while (gameRunning) {
+        pollfd descriptors[PLAYER_COUNT]{};
+
+        for (int i = 0; i < PLAYER_COUNT; ++i) {
+            descriptors[i].fd = clientSockets[i];
+            descriptors[i].events = POLLIN;
+        }
+
+        int pollResult = poll(descriptors, PLAYER_COUNT, -1);
+
+        if (pollResult < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+
             break;
         }
 
-        for (int i = 0; i < 2; ++i) {
-            if (clientPolls[i].revents & POLLIN) {
-                int bytesReceived = recv(
-                    clientSockets[i],
-                    receiveBuffer,
-                    sizeof(receiveBuffer),
-                    0
-                );
-
-                if (bytesReceived <= 0) {
-                    if (bytesReceived == 0) {
-                        std::cout << "Player " << i + 1
-                                  << " disconnected. Game over!\n";
-                    } else {
-                        std::cerr << "Receive failed!\n";
-                    }
-
-                    gameOver = true;
-                    break;
-                }
-
-                messageBuffers[i].append(
-                    receiveBuffer,
-                    bytesReceived
-                );
-
-                // Process every complete newline-terminated message
-                size_t position;
-
-                while ((position = messageBuffers[i].find('\n'))
-                       != std::string::npos) {
-
-                    std::string message =
-                        messageBuffers[i].substr(0, position);
-
-                    std::string response;
-
-                    std::cout << "\nPlayer " << i + 1
-                              << " sent: " << message << "\n";
-
-                    // ---------- Process MOVE command ----------
-                    if (message.find("MOVE:") == 0) {
-
-                        if (i + 1 != currentPlayer) {
-                            std::cout << "Not Player "
-                                      << i + 1 << "'s turn!\n";
-
-                            response = "NOT_YOUR_TURN\n";
-                        } else {
-                            std::string numberText = message.substr(5);
-
-                            try {
-                                size_t charactersUsed = 0;
-                                int number = std::stoi(
-                                    numberText,
-                                    &charactersUsed
-                                );
-
-                                if (charactersUsed != numberText.size()) {
-                                    std::cout << "Invalid move format!\n";
-                                    response = "INVALID_MOVE\n";
-                                } else if (number < 1 || number > 25 ||
-                                           calledNumbers[number]) {
-                                    std::cout << "Invalid or already "
-                                                 "called number!\n";
-                                    response = "INVALID_MOVE\n";
-                                } else {
-                                    calledNumbers[number] = true;
-
-                                    player1Game.markNumber(number);
-                                    player2Game.markNumber(number);
-
-                                    std::cout << "Number " << number
-                                              << " marked on both boards!\n";
-
-                                    response = "MOVE_ACCEPTED:" +
-                                               std::to_string(number) + "\n";
-
-                                    currentPlayer =
-                                        (currentPlayer == 1) ? 2 : 1;
-
-                                    std::cout << "Now Player "
-                                              << currentPlayer
-                                              << "'s turn!\n";
-
-                                    std::cout << "\nPlayer 1 board:\n";
-                                    player1Game.displayBoard();
-
-                                    std::cout << "\nPlayer 2 board:\n";
-                                    player2Game.displayBoard();
-                                }
-                            } catch (const std::exception&) {
-                                std::cout << "Invalid number received!\n";
-                                response = "INVALID_MOVE\n";
-                            }
-                        }
-                    } else {
-                        std::cout << "Unknown command received!\n";
-                        response = "UNKNOWN_COMMAND\n";
-                    }
-
-                    // ---------- Send response to the requesting client ----------
-                    ssize_t bytesSent = send(
-                        clientSockets[i],
-                        response.c_str(),
-                        response.size(),
-                        0
-                    );
-
-                    if (bytesSent == -1) {
-                        std::cerr << "Response sending failed!\n";
-                        gameOver = true;
-                        break;
-                    }
-
-                    std::cout << "Response sent: " << response;
-
-                    // Remove the processed message from the buffer
-                    messageBuffers[i].erase(0, position + 1);
-
-                    if (gameOver) {
-                        break;
-                    }
-                }
-            } else if (clientPolls[i].revents &
-                       (POLLHUP | POLLERR | POLLNVAL)) {
-                std::cout << "Player " << i + 1
-                          << " disconnected. Game over!\n";
-
-                gameOver = true;
+        for (int i = 0; i < PLAYER_COUNT && gameRunning; ++i) {
+            if (descriptors[i].revents & (POLLERR | POLLHUP | POLLNVAL)) {
+                gameRunning = false;
                 break;
             }
 
-            if (gameOver) {
+            if (!(descriptors[i].revents & POLLIN)) {
+                continue;
+            }
+
+            char buffer[BUFFER_SIZE];
+
+            ssize_t bytesReceived = recv(
+                clientSockets[i],
+                buffer,
+                sizeof(buffer),
+                0
+            );
+
+            if (bytesReceived <= 0) {
+                gameRunning = false;
                 break;
+            }
+
+            receivedData[i].append(
+                buffer,
+                static_cast<std::size_t>(bytesReceived)
+            );
+
+            std::size_t newlinePosition;
+
+            while ((newlinePosition = receivedData[i].find('\n')) !=
+                   std::string::npos && gameRunning) {
+                std::string message =
+                    receivedData[i].substr(0, newlinePosition);
+
+                receivedData[i].erase(0, newlinePosition + 1);
+
+                if (!message.empty() && message.back() == '\r') {
+                    message.pop_back();
+                }
+
+                if (message == "QUIT" || message == "EXIT") {
+                    broadcast(clientSockets, "SESSION_END");
+                    gameRunning = false;
+                    break;
+                }
+
+                if (gameOver) {
+                    if (message == "REMATCH") {
+                        if (!rematchVotes[i]) {
+                            rematchVotes[i] = true;
+
+                            sendLine(clientSockets[i], "REMATCH_WAIT");
+                        }
+
+                        if (rematchVotes[0] && rematchVotes[1]) {
+                            playerGames[0] = Game();
+                            playerGames[1] = Game();
+
+                            std::memset(calledNumbers, 0, sizeof(calledNumbers));
+
+                            numbersCalled = 0;
+                            currentPlayer = 1;
+
+                            rematchVotes[0] = false;
+                            rematchVotes[1] = false;
+
+                            gameOver = false;
+
+                            broadcast(clientSockets, "NEW_GAME");
+
+                            for (int player = 0;
+                                 player < PLAYER_COUNT;
+                                 ++player) {
+                                sendLine(
+                                    clientSockets[player],
+                                    createBoardMessage(playerGames[player])
+                                );
+                            }
+
+                            broadcast(clientSockets, "TURN:1");
+                        }
+                    } else if (message == "MOVE:") {
+                        sendLine(clientSockets[i], "UNKNOWN_COMMAND");
+                    } else {
+                        sendLine(clientSockets[i], "UNKNOWN_COMMAND");
+                    }
+
+                    continue;
+                }
+
+                if (message.rfind("MOVE:", 0) != 0) {
+                    sendLine(clientSockets[i], "UNKNOWN_COMMAND");
+                    continue;
+                }
+
+                if (i + 1 != currentPlayer) {
+                    sendLine(clientSockets[i], "NOT_YOUR_TURN");
+                    continue;
+                }
+
+                int number = 0;
+
+                if (!parseMove(message.substr(5), number) ||
+                    number < 1 ||
+                    number > 25 ||
+                    calledNumbers[number]) {
+                    sendLine(clientSockets[i], "INVALID_MOVE");
+                    continue;
+                }
+
+                calledNumbers[number] = true;
+                ++numbersCalled;
+
+                for (int player = 0; player < PLAYER_COUNT; ++player) {
+                    playerGames[player].markNumber(number);
+                }
+
+                broadcast(
+                    clientSockets,
+                    "PLAYER_MOVED:" +
+                    std::to_string(currentPlayer) + ":" +
+                    std::to_string(number)
+                );
+
+                for (int player = 0; player < PLAYER_COUNT; ++player) {
+                    broadcast(
+                        clientSockets,
+                        "LINES:" +
+                        std::to_string(player + 1) + ":" +
+                        std::to_string(
+                            playerGames[player].countCompletedLines()
+                        )
+                    );
+                }
+
+                if (playerGames[i].checkWinner()) {
+                    broadcast(
+                        clientSockets,
+                        "WINNER:" + std::to_string(currentPlayer)
+                    );
+
+                    gameOver = true;
+                    rematchVotes[0] = false;
+                    rematchVotes[1] = false;
+
+                    break;
+                }
+
+                currentPlayer = (currentPlayer == 1) ? 2 : 1;
+
+                broadcast(
+                    clientSockets,
+                    "TURN:" + std::to_string(currentPlayer)
+                );
             }
         }
     }
 
-    // ---------- Close sockets ----------
-    for (int i = 0; i < 2; ++i) {
-        close(clientSockets[i]);
+    broadcast(clientSockets, "SERVER_SHUTDOWN");
+
+    for (int i = 0; i < PLAYER_COUNT; ++i) {
+        if (clientSockets[i] >= 0) {
+            close(clientSockets[i]);
+        }
     }
 
     close(serverSocket);
 
-    std::cout << "Server closed.\n";
+    std::cout << "BINGO server stopped.\n";
 
     return 0;
 }

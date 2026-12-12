@@ -1,153 +1,153 @@
+
 #include "Game.h"
+
 #include <iostream>
-#include <random>
+#include <numeric>
 #include <algorithm>
+#include <random>
 
 Game::Game() {
-    generateBoard();
-}
+    std::iota(board.begin(), board.end(), 1);
+    marked.fill(false);
 
-void Game::generateBoard() {
-    int numbers[25];
-
-    // Fill the array with numbers from 1 to 25
-    for (int i = 0; i < 25; ++i) {
-        numbers[i] = i + 1;
-    }
-
-    // Randomly shuffle the numbers
     std::random_device rd;
     std::mt19937 generator(rd());
 
-    std::shuffle(numbers, numbers + 25, generator);
-
-    //Copy shuffled numbers into the 5x5 board
-    int index = 0;
-
-    for (int row = 0; row < 5; ++row) {
-        for (int column = 0; column < 5; ++column) {
-            board[row][column] = numbers[index];
-            index++;
-        }
-    }
+    std::shuffle(board.begin(), board.end(), generator);
 }
 
-void Game::displayBoard() {
-    std::cout << "\nB  I  N  G  O\n";
-    std::cout << "----------------\n";
+void Game::displayBoard() const {
+    std::cout << "\n       B       I       N       G       O\n";
 
     for (int row = 0; row < 5; ++row) {
         for (int column = 0; column < 5; ++column) {
-            if (marked[row][column]) {
-                std::cout << "##\t";
+            int index = row * 5 + column;
+
+            std::cout << "      ";
+
+            if (marked[index]) {
+                std::cout << "##";
             } else {
-                std::cout << board[row][column] << "\t";
+                std::cout.width(2);
+                std::cout << board[index];
             }
         }
 
-        std::cout << "\n";
+        std::cout << '\n';
     }
 }
 
 bool Game::markNumber(int number) {
-    // Check whether the number is within range
     if (number < 1 || number > 25) {
         return false;
     }
 
-    for (int row = 0; row < 5; ++row) {
-        for (int column = 0; column < 5; ++column) {
-            if (board[row][column] == number) {
-                // Check whether it was already marked
-                if (marked[row][column]) {
-                    return false;
-                }
-
-                marked[row][column] = true;
-                return true;
+    for (int i = 0; i < 25; ++i) {
+        if (board[i] == number) {
+            if (marked[i]) {
+                return false;
             }
+
+            marked[i] = true;
+            return true;
         }
     }
 
     return false;
 }
 
-int Game::countCompletedRows() {
-    int completedRows = 0;
+int Game::countCompletedRows() const {
+    int count = 0;
 
     for (int row = 0; row < 5; ++row) {
-        bool rowComplete = true;
+        bool completed = true;
 
         for (int column = 0; column < 5; ++column) {
-            if (!marked[row][column]) {
-                rowComplete = false;
+            int index = row * 5 + column;
+
+            if (!marked[index]) {
+                completed = false;
                 break;
             }
         }
 
-        if (rowComplete) {
-            completedRows++;
+        if (completed) {
+            ++count;
         }
     }
 
-    return completedRows;
+    return count;
 }
 
-int Game::countCompletedColumns() {
-    int completedColumns = 0;
-    
+int Game::countCompletedColumns() const {
+    int count = 0;
+
     for (int column = 0; column < 5; ++column) {
-        bool columnComplete = true;
+        bool completed = true;
 
         for (int row = 0; row < 5; ++row) {
-            if (!marked[row][column]) {
-                columnComplete = false;
+            int index = row * 5 + column;
+
+            if (!marked[index]) {
+                completed = false;
                 break;
             }
         }
 
-        if (columnComplete) {
-            completedColumns++;
+        if (completed) {
+            ++count;
         }
     }
-    return completedColumns;
+
+    return count;
 }
 
-int Game::countCompletedDiagonals() {
-    int completedDiagonals = 0;
-
+int Game::countCompletedDiagonals() const {
+    int count = 0;
     bool firstDiagonal = true;
     bool secondDiagonal = true;
 
     for (int i = 0; i < 5; ++i) {
-        //Top-left to bottom-right
-        if (!marked[i][i]) {
+        if (!marked[i * 5 + i]) {
             firstDiagonal = false;
         }
 
-        //Top-right to bottom-left
-        if (!marked[i][4 - i]) {
+        if (!marked[i * 5 + (4 - i)]) {
             secondDiagonal = false;
         }
     }
 
     if (firstDiagonal) {
-        completedDiagonals++;
+        ++count;
     }
 
     if (secondDiagonal) {
-        completedDiagonals++;
+        ++count;
     }
 
-    return completedDiagonals;
+    return count;
 }
 
-bool Game::checkWinner() {
-    int totalLines = 0;
-    
-    totalLines += countCompletedRows();
-    totalLines += countCompletedColumns();
-    totalLines += countCompletedDiagonals();
+int Game::countCompletedLines() const {
+    return countCompletedRows()
+         + countCompletedColumns()
+         + countCompletedDiagonals();
+}
 
-    return totalLines >= 5;
+bool Game::checkWinner() const {
+    return countCompletedLines() >= 5;
+}
+
+const std::array<int, 25>& Game::getBoard() const {
+    return board;
+}
+
+bool Game::isMarked(int number) const {
+    for (int i = 0; i < 25; ++i) {
+        if (board[i] == number) {
+            return marked[i];
+        }
+    }
+
+    return false;
 }

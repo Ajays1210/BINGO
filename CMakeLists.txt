@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 
-project(BINGO)
+project(BINGO LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -17,7 +17,8 @@ add_executable(bingo_server
         common/Game.cpp
 )
 
-# BINGO client
+# BINGO client with terminal UI
 add_executable(bingo_client
         client/main.cpp
+        client/TerminalUI.cpp
 )
