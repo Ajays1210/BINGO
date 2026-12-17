@@ -1,24 +1,173 @@
-cmake_minimum_required(VERSION 3.16)
 
-project(BINGO LANGUAGES CXX)
+cmake_minimum_required(VERSION 3.20)
 
-set(CMAKE_CXX_STANDARD 17)
+project(BINGO
+        VERSION 2.0.0
+        DESCRIPTION "Cross-platform LAN and online multiplayer BINGO"
+        LANGUAGES CXX
+)
+
+set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
 
-# Standalone BINGO game
-add_executable(bingo
-        main.cpp
-        common/Game.cpp
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY
+        "${CMAKE_BINARY_DIR}/bin"
 )
 
-# BINGO server
+find_package(nlohmann_json 3.2.0 REQUIRED)
+find_package(Boost REQUIRED)
+find_package(Threads REQUIRED)
+
+function(set_project_options target)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE
+                /W4
+                /permissive-
+        )
+    else()
+        target_compile_options(${target} PRIVATE
+                -Wall
+                -Wextra
+                -Wpedantic
+                -Wconversion
+                -Wshadow
+        )
+    endif()
+endfunction()
+
+# Shared protocol library
+add_library(bingo_protocol STATIC
+        common/src/protocol/Message.cpp
+        common/src/protocol/Frame.cpp
+)
+
+target_include_directories(bingo_protocol PUBLIC
+        common/include
+)
+
+target_link_libraries(bingo_protocol PUBLIC
+        nlohmann_json::nlohmann_json
+)
+
+# Shared networking and server library
+add_library(bingo_network STATIC
+        common/src/network/TcpConnection.cpp
+        server/src/TcpServer.cpp
+        server/src/Room.cpp
+        server/src/RoomManager.cpp
+        server/src/Game.cpp
+)
+
+target_include_directories(bingo_network PUBLIC
+        common/include
+        server/include
+)
+
+target_link_libraries(bingo_network PUBLIC
+        bingo_protocol
+        Boost::headers
+        Threads::Threads
+)
+
+# Server application
 add_executable(bingo_server
-        server/main.cpp
-        common/Game.cpp
+        apps/server/main.cpp
 )
 
-# BINGO client with terminal UI
-add_executable(bingo_client
-        client/main.cpp
-        client/TerminalUI.cpp
+target_link_libraries(bingo_server PRIVATE
+        bingo_network
 )
+
+# Client application
+add_executable(bingo_client
+        apps/client/main.cpp
+)
+
+target_include_directories(bingo_client PRIVATE
+        platform/include
+)
+
+if(WIN32)
+    target_sources(bingo_client PRIVATE
+            platform/src/windows/TerminalInput.cpp
+    )
+else()
+    target_sources(bingo_client PRIVATE
+            platform/src/linux/TerminalInput.cpp
+    )
+endif()
+
+target_link_libraries(bingo_client PRIVATE
+        bingo_network
+)
+
+# Tests
+enable_testing()
+
+# Protocol tests
+add_executable(bingo_protocol_tests
+        tests/ProtocolTests.cpp
+)
+
+target_link_libraries(bingo_protocol_tests PRIVATE
+        bingo_protocol
+)
+
+# Frame tests
+add_executable(bingo_frame_tests
+        tests/FrameTests.cpp
+)
+
+target_link_libraries(bingo_frame_tests PRIVATE
+        bingo_protocol
+)
+
+# Room management tests
+add_executable(bingo_room_tests
+        tests/RoomTests.cpp
+)
+
+target_link_libraries(bingo_room_tests PRIVATE
+        bingo_network
+)
+
+# Game tests
+add_executable(bingo_game_tests
+        tests/GameTests.cpp
+)
+
+target_link_libraries(bingo_game_tests PRIVATE
+        bingo_network
+)
+
+# Register tests
+add_test(
+        NAME ProtocolTests
+        COMMAND bingo_protocol_tests
+)
+
+add_test(
+        NAME FrameTests
+        COMMAND bingo_frame_tests
+)
+
+add_test(
+        NAME RoomTests
+        COMMAND bingo_room_tests
+)
+
+add_test(
+        NAME GameTests
+        COMMAND bingo_game_tests
+)
+
+# Compiler options
+set_project_options(bingo_protocol)
+set_project_options(bingo_network)
+set_project_options(bingo_server)
+set_project_options(bingo_client)
+set_project_options(bingo_protocol_tests)
+set_project_options(bingo_frame_tests)
+set_project_options(bingo_room_tests)
+set_project_options(bingo_game_tests)

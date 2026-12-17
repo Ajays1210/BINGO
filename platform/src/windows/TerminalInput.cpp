@@ -1,0 +1,103 @@
+
+#include "bingo/platform/TerminalInput.h"
+
+#include <conio.h>
+#include <iostream>
+#include <optional>
+#include <string>
+#include <thread>
+#include <chrono>
+
+namespace bingo::platform {
+
+namespace {
+
+void discardPendingInput() {
+    while (_kbhit()) {
+        _getch();
+    }
+}
+
+}
+
+std::optional<std::string> TerminalInput::readLine(
+    const std::string& prompt,
+    const std::function<InputState()>& getInputState
+) {
+    std::string input;
+    bool promptDisplayed = false;
+    InputState previousState = InputState::DISABLED;
+
+    discardPendingInput();
+
+    while (true) {
+        const InputState state = getInputState();
+
+        if (state == InputState::STOP) {
+            return std::nullopt;
+        }
+
+        if (state == InputState::DISABLED) {
+            input.clear();
+            promptDisplayed = false;
+        }
+        else if (state == InputState::ENABLED) {
+            if (previousState == InputState::DISABLED) {
+                discardPendingInput();
+            }
+
+            if (!promptDisplayed) {
+                std::cout << prompt << std::flush;
+                promptDisplayed = true;
+            }
+        }
+
+        previousState = state;
+
+        if (!_kbhit()) {
+            std::this_thread::sleep_for(
+                std::chrono::milliseconds(50)
+            );
+
+            continue;
+        }
+
+        const int character = _getch();
+
+        if (character == 0 || character == 224) {
+            if (_kbhit()) {
+                _getch();
+            }
+
+            continue;
+        }
+
+        if (getInputState() != InputState::ENABLED) {
+            input.clear();
+            promptDisplayed = false;
+            previousState = InputState::DISABLED;
+            continue;
+        }
+
+        if (character == '\r') {
+            std::cout << '\n';
+            return input;
+        }
+
+        if (character == 8) {
+            if (!input.empty()) {
+                input.pop_back();
+                std::cout << "\b \b" << std::flush;
+            }
+
+            continue;
+        }
+
+        if (character >= '0' && character <= '9') {
+            input += static_cast<char>(character);
+            std::cout << static_cast<char>(character) << std::flush;
+        }
+    }
+}
+
+}
