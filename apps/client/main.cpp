@@ -281,47 +281,60 @@ void receiveMessages(
                 }
 
                 else if (message.type ==
-                         bingo::protocol::MessageType::GAME_OVER) {
+         bingo::protocol::MessageType::GAME_OVER) {
 
                     {
                         std::lock_guard<std::mutex> lock(
                             messageQueue.mutex
                         );
 
+                        // Stop accepting game input immediately.
                         messageQueue.gameOver = true;
-                        messageQueue.gameOverMessageReceived = true;
 
                         ++messageQueue.stateVersion;
                     }
 
-                    messageQueue.condition.notify_all();
-
-                    std::lock_guard<std::mutex> outputLock(
-                        messageQueue.outputMutex
-                    );
-
                     const bool tie =
                         message.payload.at("tie").get<bool>();
 
-                    std::cout << "\n=====================================\n";
-                    std::cout << "              GAME OVER\n";
-                    std::cout << "=====================================\n";
+                    {
+                        // Print the complete GAME OVER screen first.
+                        std::lock_guard<std::mutex> outputLock(
+                            messageQueue.outputMutex
+                        );
 
-                    if (tie) {
-                        std::cout << "The game ended in a TIE!\n";
+                        std::cout << "\n=====================================\n";
+                        std::cout << "              GAME OVER\n";
+                        std::cout << "=====================================\n";
+
+                        if (tie) {
+                            std::cout << "The game ended in a TIE!\n";
+                        }
+                        else if (!message.payload.at("winner_id").is_null()) {
+                            const std::uint64_t winnerId =
+                                message.payload.at("winner_id")
+                                    .get<std::uint64_t>();
+
+                            std::cout << "Congratulations!\n";
+                            std::cout << "Player "
+                                      << winnerId
+                                      << " wins the game!\n";
+                        }
+
+                        std::cout << "=====================================\n";
+                        std::cout.flush();
                     }
-                    else if (!message.payload.at("winner_id").is_null()) {
-                        const std::uint64_t winnerId =
-                            message.payload.at("winner_id")
-                                .get<std::uint64_t>();
 
-                        std::cout << "Congratulations!\n";
-                        std::cout << "Player "
-                                  << winnerId
-                                  << " wins the game!\n";
+                    {
+                        std::lock_guard<std::mutex> lock(
+                            messageQueue.mutex
+                        );
+
+                        // Notify the main thread only after printing is complete.
+                        messageQueue.gameOverMessageReceived = true;
                     }
 
-                    std::cout << "=====================================\n";
+                    messageQueue.condition.notify_all();
                 }
 
                 else if (message.type ==
@@ -697,7 +710,6 @@ int main() {
             );
 
             if (!choiceInput.has_value()) {
-                bool opponentLeft = false;
 
                 {
                     std::lock_guard<std::mutex> lock(messageQueue.mutex);
