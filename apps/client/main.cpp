@@ -586,7 +586,7 @@ void receiveKeyboardInput(
     }
 }
 
-int main() {
+int main(int argc, char* argv[]) {
     boost::asio::io_context ioContext;
     bingo::network::TcpConnection connection(ioContext);
 
@@ -612,13 +612,23 @@ int main() {
 
         std::string serverAddress;
 
-        std::cout << "\nEnter BINGO Server IP address";
-        std::cout << " (press Enter for localhost): ";
+        if (argc > 2) {
+            std::cerr << "Usage: bingo_client [SERVER_IP]\n";
+            return 1;
+        }
 
-        std::getline(std::cin, serverAddress);
+        if (argc == 2) {
+            serverAddress = argv[1];
+        }
+        else {
+            std::cout << "\nEnter BINGO Server IP address";
+            std::cout << " (press Enter for localhost): ";
 
-        if (serverAddress.empty()) {
-            serverAddress = "127.0.0.1";
+            std::getline(std::cin, serverAddress);
+
+            if (serverAddress.empty()) {
+                serverAddress = "127.0.0.1";
+            }
         }
 
         std::cout << "\nConnecting to BINGO Server at "
