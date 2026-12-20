@@ -37,6 +37,12 @@ bool Room::removePlayer(std::uint64_t playerId) {
             players[playerCount - 1] = RoomPlayer{};
             --playerCount;
 
+            // A player's readiness applies only to the current room pairing.
+            // If membership changes, every remaining player must ready up again.
+            for (std::size_t j = 0; j < playerCount; ++j) {
+                players[j].ready = false;
+            }
+
             return true;
         }
     }

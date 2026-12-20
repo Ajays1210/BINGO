@@ -123,9 +123,29 @@ int main() {
            "Room is no longer full");
     expect(room.has_value() && !room->areAllPlayersReady(),
            "Room cannot start after a player leaves");
+    expect(room.has_value() && !room->isPlayerReady(2),
+           "Remaining player's ready status is reset");
 
-    // Test 13: Remove the last player.
+    // Test 13: A new opponent must not inherit the previous pairing's readiness.
+    expect(manager.joinRoom(1001, player3),
+           "New player joins after previous opponent leaves");
+    expect(!manager.isPlayerReady(1001, 2),
+           "Remaining player is not ready for the new pairing");
+    expect(!manager.isPlayerReady(1001, 3),
+           "New player initially not ready");
+    expect(manager.setPlayerReady(1001, 3),
+           "New player marks ready");
+    expect(!manager.areAllPlayersReady(1001),
+           "Game does not start until remaining player readies again");
+    expect(manager.setPlayerReady(1001, 2),
+           "Remaining player confirms readiness for new pairing");
+    expect(manager.areAllPlayersReady(1001),
+           "New pairing starts only after both players are ready");
+
+    // Test 14: Remove both players and verify automatic room deletion.
     expect(manager.removePlayerFromRoom(1001, 2),
+           "Remove remaining original player");
+    expect(manager.removePlayerFromRoom(1001, 3),
            "Remove last player");
     expect(!manager.getRoom(1001).has_value(),
            "Empty room is automatically deleted");

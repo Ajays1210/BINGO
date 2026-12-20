@@ -16,6 +16,7 @@
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 namespace bingo::server {
 
@@ -29,6 +30,20 @@ namespace bingo::server {
         boost::asio::ip::tcp::acceptor acceptor;
 
         std::atomic<std::uint64_t> nextPlayerId{1};
+
+        // Controls server shutdown.
+        std::atomic<bool> stopping{false};
+
+        // Tracks client handler threads.
+        std::mutex clientThreadsMutex;
+        std::vector<std::thread> clientThreads;
+
+        // Tracks every accepted connection, including clients that have not
+        // completed the CONNECT handshake yet.
+        std::mutex activeConnectionsMutex;
+        std::unordered_set<
+            std::shared_ptr<bingo::network::TcpConnection>
+        > activeConnections;
 
         std::mutex playersMutex;
         std::mutex roomMembershipMutex;
@@ -62,7 +77,7 @@ namespace bingo::server {
         );
 
         void handleClient(
-            bingo::network::TcpConnection::TcpSocket socket
+            std::shared_ptr<bingo::network::TcpConnection> client
         );
 
     public:
@@ -72,6 +87,7 @@ namespace bingo::server {
         );
 
         void run();
+        void stop();
     };
 
 }

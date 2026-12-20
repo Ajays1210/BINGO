@@ -432,7 +432,8 @@ bingo::protocol::Message waitForResponse(
             }
         }
 
-        return messageQueue.stopped;
+        return messageQueue.stopped ||
+               messageQueue.opponentDisconnected;
     });
 
     for (auto it = messageQueue.messages.begin();
@@ -446,7 +447,48 @@ bingo::protocol::Message waitForResponse(
         }
     }
 
-    throw std::runtime_error("Connection to server was lost");
+    // Return an ERROR response when the connection or room session ends.
+    bingo::protocol::Message disconnectedResponse;
+
+    disconnectedResponse.type =
+        bingo::protocol::MessageType::ERROR;
+
+    disconnectedResponse.requestId = requestId;
+
+    if (messageQueue.opponentDisconnected) {
+        disconnectedResponse.payload = {
+            {"message", "Your opponent disconnected"}
+        };
+    }
+    else {
+        disconnectedResponse.payload = {
+            {"message", "Connection to BINGO Server was lost"}
+        };
+    }
+
+    return disconnectedResponse;
+}
+
+
+std::optional<std::string> readMenuInput(
+    ClientMessageQueue& messageQueue,
+    const std::string& prompt
+) {
+    bingo::platform::TerminalInput terminalInput;
+
+    return terminalInput.readLine(
+        prompt,
+        [&]() {
+            std::lock_guard<std::mutex> lock(messageQueue.mutex);
+
+            if (messageQueue.stopped ||
+                messageQueue.opponentDisconnected) {
+                return bingo::platform::InputState::STOP;
+            }
+
+            return bingo::platform::InputState::ENABLED;
+        }
+    );
 }
 
 void receiveKeyboardInput(
@@ -532,7 +574,24 @@ int main() {
 
         std::cout << "\nConnecting to BINGO Server...\n";
 
-        connection.connect("127.0.0.1", 4000);
+
+        std::string serverAddress;
+
+        std::cout << "\nEnter BINGO Server IP address";
+        std::cout << " (press Enter for localhost): ";
+
+        std::getline(std::cin, serverAddress);
+
+        if (serverAddress.empty()) {
+            serverAddress = "127.0.0.1";
+        }
+
+        std::cout << "\nConnecting to BINGO Server at "
+                  << serverAddress << ":4000...\n";
+
+        connection.connect(serverAddress, 4000);
+
+        std::cout << "Connected to BINGO Server!\n";
 
         std::cout << "Connected to BINGO Server!\n";
 
@@ -588,6 +647,7 @@ int main() {
         // ROOM MENU
         // ==========================================
 
+    ROOM_MENU:
         while (running) {
             bool opponentLeft = false;
 
@@ -631,25 +691,65 @@ int main() {
 
             std::cout << "=====================================\n";
 
-            int choice;
+            auto choiceInput = readMenuInput(
+                messageQueue,
+                "\nEnter your choice: "
+            );
 
-            std::cout << "Enter your choice: ";
+            if (!choiceInput.has_value()) {
+                bool opponentLeft = false;
 
-            if (!(std::cin >> choice)) {
-                if (std::cin.eof()) {
-                    running = false;
-                    break;
+                {
+                    std::lock_guard<std::mutex> lock(messageQueue.mutex);
+
+                    if (messageQueue.opponentDisconnected) {
+                        messageQueue.opponentDisconnected = false;
+                        messageQueue.gameStarted = false;
+                        messageQueue.gameOver = false;
+                        messageQueue.gameOverMessageReceived = false;
+
+                        messageQueue.movePending = false;
+                        messageQueue.inputAvailable = false;
+
+                        messageQueue.inputValue.clear();
+                        messageQueue.inputError.clear();
+
+                        opponentLeft = true;
+                    }
                 }
 
-                std::cin.clear();
-                std::cin.ignore(
-                    std::numeric_limits<std::streamsize>::max(),
-                    '\n'
-                );
+                if (opponentLeft) {
+                    inRoom = false;
+                    currentRoomId = 0;
+
+                    std::cout
+                        << "\nOpponent left the room. You can create or join another room.\n";
+
+                    continue;
+                }
+
+                running = false;
+                break;
+            }
+
+            int choice = 0;
+
+            const char* choiceBegin = choiceInput->data();
+            const char* choiceEnd = choiceBegin + choiceInput->size();
+
+            const auto choiceConversion = std::from_chars(
+                choiceBegin,
+                choiceEnd,
+                choice
+            );
+
+            if (choiceInput->empty() ||
+                choiceConversion.ec != std::errc{} ||
+                choiceConversion.ptr != choiceEnd) {
 
                 std::cout << "\nInvalid input. Please enter a number.\n";
                 continue;
-            }
+                }
 
             bool disconnectedAfterInput = false;
 
@@ -692,21 +792,31 @@ int main() {
                     bingo::protocol::MessageType::CREATE_ROOM;
             }
             else if (!inRoom && choice == 2) {
-                std::uint64_t roomId;
+                auto roomIdInput = readMenuInput(
+    messageQueue,
+    "Enter room ID: "
+);
 
-                std::cout << "Enter room ID: ";
+                if (!roomIdInput.has_value()) {
+                    running = false;
+                    break;
+                }
 
-                if (!(std::cin >> roomId) || roomId == 0) {
-                    if (std::cin.eof()) {
-                        running = false;
-                        break;
-                    }
+                std::uint64_t roomId = 0;
 
-                    std::cin.clear();
-                    std::cin.ignore(
-                        std::numeric_limits<std::streamsize>::max(),
-                        '\n'
-                    );
+                const char* roomIdBegin = roomIdInput->data();
+                const char* roomIdEnd = roomIdBegin + roomIdInput->size();
+
+                const auto roomIdConversion = std::from_chars(
+                    roomIdBegin,
+                    roomIdEnd,
+                    roomId
+                );
+
+                if (roomIdInput->empty() ||
+                    roomIdConversion.ec != std::errc{} ||
+                    roomIdConversion.ptr != roomIdEnd ||
+                    roomId == 0) {
 
                     std::cout << "\nInvalid room ID.\n";
                     continue;
@@ -1035,12 +1145,33 @@ int main() {
                 inputThread.join();
             }
 
+            bool opponentLeftDuringGame = false;
+
             {
                 std::lock_guard<std::mutex> lock(messageQueue.mutex);
 
                 if (messageQueue.opponentDisconnected) {
-                    running = false;
+                    messageQueue.opponentDisconnected = false;
+                    messageQueue.gameStarted = false;
+                    messageQueue.gameOver = false;
+                    messageQueue.gameOverMessageReceived = false;
+                    messageQueue.movePending = false;
+                    messageQueue.inputAvailable = false;
+                    messageQueue.inputValue.clear();
+                    messageQueue.inputError.clear();
+
+                    opponentLeftDuringGame = true;
                 }
+            }
+
+            if (opponentLeftDuringGame) {
+                inRoom = false;
+                currentRoomId = 0;
+
+                std::cout
+                    << "\nOpponent left the game. You can create or join another room.\n";
+
+                goto ROOM_MENU;
             }
 
             if (!running) {
@@ -1059,10 +1190,29 @@ int main() {
                            messageQueue.stopped;
                 });
 
-                if (messageQueue.stopped ||
-                    messageQueue.opponentDisconnected) {
+                if (messageQueue.opponentDisconnected) {
+                    messageQueue.opponentDisconnected = false;
+                    messageQueue.gameStarted = false;
+                    messageQueue.gameOver = false;
+                    messageQueue.gameOverMessageReceived = false;
+                    messageQueue.movePending = false;
+                    messageQueue.inputAvailable = false;
+                    messageQueue.inputValue.clear();
+                    messageQueue.inputError.clear();
+
+                    inRoom = false;
+                    currentRoomId = 0;
+
+                    std::cout
+                        << "\nOpponent left after the game. Returning to the room menu.\n";
+                }
+                else if (messageQueue.stopped) {
                     running = false;
                 }
+            }
+
+            if (running && currentRoomId == 0) {
+                goto ROOM_MENU;
             }
 
             if (!running) {
@@ -1078,21 +1228,52 @@ int main() {
             std::cout << "2. Exit\n";
             std::cout << "===================================\n";
 
-            int choice;
+            auto choiceInput = readMenuInput(
+    messageQueue,
+    "Enter your choice: "
+);
 
-            std::cout << "Enter your choice: ";
+            if (!choiceInput.has_value()) {
+                bool opponentLeftDuringRematchMenu = false;
 
-            if (!(std::cin >> choice)) {
-                if (std::cin.eof()) {
-                    running = false;
-                    break;
+                {
+                    std::lock_guard<std::mutex> lock(messageQueue.mutex);
+
+                    if (messageQueue.opponentDisconnected) {
+                        messageQueue.opponentDisconnected = false;
+                        messageQueue.gameStarted = false;
+                        messageQueue.gameOver = false;
+                        messageQueue.gameOverMessageReceived = false;
+                        opponentLeftDuringRematchMenu = true;
+                    }
                 }
 
-                std::cin.clear();
-                std::cin.ignore(
-                    std::numeric_limits<std::streamsize>::max(),
-                    '\n'
-                );
+                if (opponentLeftDuringRematchMenu) {
+                    inRoom = false;
+                    currentRoomId = 0;
+                    std::cout
+                        << "\nOpponent left. Returning to the room menu.\n";
+                    goto ROOM_MENU;
+                }
+
+                running = false;
+                break;
+            }
+
+            int choice = 0;
+
+            const char* choiceBegin = choiceInput->data();
+            const char* choiceEnd = choiceBegin + choiceInput->size();
+
+            const auto choiceConversion = std::from_chars(
+                choiceBegin,
+                choiceEnd,
+                choice
+            );
+
+            if (choiceInput->empty() ||
+                choiceConversion.ec != std::errc{} ||
+                choiceConversion.ptr != choiceEnd) {
 
                 std::cout << "\nInvalid input. Disconnecting.\n";
                 running = false;
@@ -1152,6 +1333,28 @@ int main() {
             if (rematchResponse.type ==
                 bingo::protocol::MessageType::ERROR) {
 
+                bool opponentLeftDuringRematch = false;
+
+                {
+                    std::lock_guard<std::mutex> lock(messageQueue.mutex);
+
+                    if (messageQueue.opponentDisconnected) {
+                        messageQueue.opponentDisconnected = false;
+                        messageQueue.gameStarted = false;
+                        messageQueue.gameOver = false;
+                        messageQueue.gameOverMessageReceived = false;
+                        opponentLeftDuringRematch = true;
+                    }
+                }
+
+                if (opponentLeftDuringRematch) {
+                    inRoom = false;
+                    currentRoomId = 0;
+                    std::cout
+                        << "\nOpponent left. Returning to the room menu.\n";
+                    goto ROOM_MENU;
+                }
+
                 std::cout << "\nRematch failed: "
                           << rematchResponse.payload.at("message")
                                  .get<std::string>()
@@ -1201,9 +1404,31 @@ int main() {
                            messageQueue.stopped;
                 });
 
-                if (messageQueue.stopped ||
-                    messageQueue.opponentDisconnected) {
+                if (messageQueue.opponentDisconnected) {
+                    messageQueue.opponentDisconnected = false;
+                    messageQueue.gameStarted = false;
+                    messageQueue.gameOver = false;
+                    messageQueue.gameOverMessageReceived = false;
+                    inRoom = false;
+                    currentRoomId = 0;
+
+                    std::cout
+                        << "\nOpponent left while waiting for a rematch. Returning to the room menu.\n";
+                }
+                else if (messageQueue.stopped) {
                     running = false;
+                }
+            }
+
+            if (running) {
+                bool disconnected = false;
+                {
+                    std::lock_guard<std::mutex> lock(messageQueue.mutex);
+                    disconnected = !messageQueue.gameStarted &&
+                                   currentRoomId == 0;
+                }
+                if (disconnected) {
+                    goto ROOM_MENU;
                 }
             }
 

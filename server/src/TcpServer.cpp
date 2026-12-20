@@ -1,6 +1,7 @@
 
 #include "bingo/server/TcpServer.h"
 
+#include <chrono>
 #include <iostream>
 #include <limits>
 #include <optional>
@@ -23,6 +24,40 @@ TcpServer::TcpServer(
     ) {
 }
 
+    void TcpServer::stop() {
+    // Prevent multiple shutdown attempts.
+    if (stopping.exchange(true)) {
+        return;
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(outputMutex);
+        std::cout << "\nShutting down BINGO Server...\n";
+    }
+
+    // Stop accepting new connections.
+    boost::system::error_code error;
+    acceptor.close(error);
+
+    if (error) {
+        std::lock_guard<std::mutex> lock(outputMutex);
+        std::cerr << "Error closing server acceptor: "
+                  << error.message() << '\n';
+    }
+
+    // Disconnect every accepted connection, including clients that have not
+    // completed the CONNECT handshake and therefore have no player session.
+    {
+        std::lock_guard<std::mutex> lock(activeConnectionsMutex);
+
+        for (const auto& connection : activeConnections) {
+            connection->close();
+        }
+    }
+
+    std::cout << "Server shutdown initiated.\n";
+}
+
 bool TcpServer::sendToPlayer(
     std::uint64_t playerId,
     const bingo::protocol::Message& message
@@ -43,6 +78,12 @@ bool TcpServer::sendToPlayer(
 
     try {
         std::lock_guard<std::mutex> lock(session->sendMutex);
+
+        // Do not send messages while the server is shutting down.
+        if (stopping.load()) {
+            return false;
+        }
+
         session->connection->sendMessage(message);
         return true;
     }
@@ -57,38 +98,113 @@ bool TcpServer::sendToPlayer(
     }
 }
 
+
 void TcpServer::run() {
     std::cout << "BINGO Server is listening on port "
               << acceptor.local_endpoint().port()
               << '\n';
 
-    while (true) {
+    // Allow the accept loop to periodically check the shutdown flag.
+    boost::system::error_code error;
+    acceptor.non_blocking(true, error);
+
+    if (error) {
+        throw std::runtime_error(
+            "Failed to enable non-blocking accept: " + error.message()
+        );
+    }
+
+    while (!stopping.load()) {
         bingo::network::TcpConnection::TcpSocket socket(
             acceptor.get_executor()
         );
 
-        acceptor.accept(socket);
+        boost::system::error_code acceptError;
+        acceptor.accept(socket, acceptError);
+
+        if (acceptError) {
+            if (stopping.load()) {
+                break;
+            }
+
+            if (acceptError == boost::asio::error::would_block ||
+                acceptError == boost::asio::error::try_again) {
+                std::this_thread::sleep_for(
+                    std::chrono::milliseconds(100)
+                );
+                continue;
+            }
+
+            std::lock_guard<std::mutex> lock(outputMutex);
+            std::cerr << "Accept error: "
+                      << acceptError.message() << '\n';
+            continue;
+        }
+
+        auto client = std::make_shared<bingo::network::TcpConnection>(
+            std::move(socket)
+        );
+
+        // Register the connection before starting its handler. The shutdown
+        // path can now close it even if the client never sends CONNECT.
+        {
+            std::lock_guard<std::mutex> lock(activeConnectionsMutex);
+
+            if (stopping.load()) {
+                client->close();
+                break;
+            }
+
+            activeConnections.insert(client);
+        }
 
         {
             std::lock_guard<std::mutex> lock(outputMutex);
             std::cout << "\nNew client connection accepted.\n";
         }
 
-        std::thread(
-            &TcpServer::handleClient,
-            this,
-            std::move(socket)
-        ).detach();
+        // Store the thread instead of detaching it.
+        try {
+            std::lock_guard<std::mutex> lock(clientThreadsMutex);
+
+            clientThreads.emplace_back(
+                &TcpServer::handleClient,
+                this,
+                client
+            );
+        }
+        catch (...) {
+            {
+                std::lock_guard<std::mutex> lock(activeConnectionsMutex);
+                activeConnections.erase(client);
+            }
+
+            client->close();
+            throw;
+        }
+    }
+
+    // Wait for all client handlers to finish.
+    {
+        std::lock_guard<std::mutex> lock(outputMutex);
+        std::cout << "Waiting for client threads to finish...\n";
+    }
+
+    for (auto& clientThread : clientThreads) {
+        if (clientThread.joinable()) {
+            clientThread.join();
+        }
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(outputMutex);
+        std::cout << "All client threads have finished.\n";
     }
 }
 
 void TcpServer::handleClient(
-    bingo::network::TcpConnection::TcpSocket socket
+    std::shared_ptr<bingo::network::TcpConnection> client
 ) {
-    auto client = std::make_shared<bingo::network::TcpConnection>(
-        std::move(socket)
-    );
-
     std::uint64_t playerId = 0;
     std::string playerName;
 
@@ -1034,7 +1150,6 @@ void TcpServer::handleClient(
         }
     }
 
-
 // Step 4: Notify the remaining player and clean up the room.
 if (playerId != 0) {
     std::uint64_t roomId = 0;
@@ -1081,8 +1196,8 @@ if (playerId != 0) {
         }
     }
 
-    // Notify the remaining player outside the room lock.
-    if (remainingPlayerId != 0) {
+    // Notify the remaining player only during normal operation.
+    if (remainingPlayerId != 0 && !stopping.load()) {
         bingo::protocol::Message disconnectMessage;
 
         disconnectMessage.type =
@@ -1097,11 +1212,13 @@ if (playerId != 0) {
             {"message", playerName + " disconnected from the game"}
         };
 
-        if (!sendToPlayer(remainingPlayerId, disconnectMessage)) {
+        if (!sendToPlayer(remainingPlayerId, disconnectMessage) &&
+            !stopping.load()) {
+
             std::cerr << "Could not notify Player "
                       << remainingPlayerId
                       << " about the disconnection.\n";
-        }
+            }
     }
 
     {
@@ -1155,6 +1272,12 @@ if (playerId != 0) {
 }
 else {
     client->close();
+}
+
+// Remove the connection from the active set after all handler cleanup.
+{
+    std::lock_guard<std::mutex> lock(activeConnectionsMutex);
+    activeConnections.erase(client);
 }
 
 }

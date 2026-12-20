@@ -66,6 +66,7 @@ void discardPendingInput() {
 
 }
 
+
 std::optional<std::string> TerminalInput::readLine(
     const std::string& prompt,
     const std::function<InputState()>& getInputState
@@ -118,7 +119,21 @@ std::optional<std::string> TerminalInput::readLine(
             );
         }
 
-        if (result <= 0 || !(descriptor.revents & POLLIN)) {
+        if (result == 0) {
+            continue;
+        }
+
+        if (descriptor.revents & POLLNVAL) {
+            throw std::runtime_error(
+                "Invalid terminal input descriptor"
+            );
+        }
+
+        if (descriptor.revents & (POLLERR | POLLHUP)) {
+            return std::nullopt;
+        }
+
+        if (!(descriptor.revents & POLLIN)) {
             continue;
         }
 
@@ -130,8 +145,18 @@ std::optional<std::string> TerminalInput::readLine(
             1
         );
 
-        if (bytesRead <= 0) {
-            continue;
+        if (bytesRead == -1) {
+            if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) {
+                continue;
+            }
+
+            throw std::runtime_error(
+                "Failed to read terminal input"
+            );
+        }
+
+        if (bytesRead == 0) {
+            return std::nullopt;
         }
 
         if (getInputState() != InputState::ENABLED) {
@@ -161,5 +186,6 @@ std::optional<std::string> TerminalInput::readLine(
         }
     }
 }
+
 
 }
