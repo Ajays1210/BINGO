@@ -587,9 +587,15 @@ void receiveKeyboardInput(
 }
 
 int main() {
+    boost::asio::io_context ioContext;
+    bingo::network::TcpConnection connection(ioContext);
+
+    ClientMessageQueue messageQueue;
+
+    std::thread receiverThread;
+    std::thread inputThread;
+
     try {
-        boost::asio::io_context ioContext;
-        bingo::network::TcpConnection connection(ioContext);
 
         std::string playerName;
 
@@ -659,9 +665,7 @@ int main() {
                          .get<std::string>()
                   << '\n';
 
-        ClientMessageQueue messageQueue;
-
-        std::thread receiverThread(
+        receiverThread = std::thread(
             receiveMessages,
             std::ref(connection),
             std::ref(messageQueue)
@@ -972,7 +976,7 @@ int main() {
         while (running) {
 
             // Start a new keyboard input thread for this game.
-            std::thread inputThread(
+            inputThread = std::thread(
                 receiveKeyboardInput,
                 std::ref(messageQueue),
                 playerId
@@ -1489,6 +1493,24 @@ int main() {
         std::cerr << "Client error: "
                   << exception.what()
                   << '\n';
+
+        {
+            std::lock_guard<std::mutex> lock(messageQueue.mutex);
+            messageQueue.stopped = true;
+            messageQueue.inputAvailable = false;
+        }
+
+        messageQueue.condition.notify_all();
+
+        connection.close();
+
+        if (inputThread.joinable()) {
+            inputThread.join();
+        }
+
+        if (receiverThread.joinable()) {
+            receiverThread.join();
+        }
 
         return 1;
     }
