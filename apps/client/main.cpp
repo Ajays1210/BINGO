@@ -451,7 +451,7 @@ bingo::protocol::Message waitForResponse(
     bingo::protocol::Message disconnectedResponse;
 
     disconnectedResponse.type =
-        bingo::protocol::MessageType::ERROR;
+        bingo::protocol::MessageType::ERROR_MESSAGE;
 
     disconnectedResponse.requestId = requestId;
 
@@ -849,7 +849,7 @@ int main() {
             );
 
             if (response.type ==
-                bingo::protocol::MessageType::ERROR) {
+                bingo::protocol::MessageType::ERROR_MESSAGE) {
 
                 std::cout << "\nRequest failed!\n";
                 std::cout << "Reason: "
@@ -1066,7 +1066,7 @@ int main() {
                 );
 
                 if (moveResponse.type ==
-                    bingo::protocol::MessageType::ERROR) {
+                    bingo::protocol::MessageType::ERROR_MESSAGE) {
 
                     {
                         std::lock_guard<std::mutex> lock(
@@ -1331,7 +1331,7 @@ int main() {
             );
 
             if (rematchResponse.type ==
-                bingo::protocol::MessageType::ERROR) {
+                bingo::protocol::MessageType::ERROR_MESSAGE) {
 
                 bool opponentLeftDuringRematch = false;
 

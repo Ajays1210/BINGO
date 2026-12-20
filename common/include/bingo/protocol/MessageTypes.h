@@ -23,7 +23,7 @@ namespace bingo::protocol {
         PLAYER_DISCONNECTED,
         GAME_OVER,
         REMATCH,
-        ERROR
+        ERROR_MESSAGE
     };
 
     std::string_view toString(MessageType type);

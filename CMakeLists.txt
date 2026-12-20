@@ -70,6 +70,13 @@ target_link_libraries(bingo_network PUBLIC
         Threads::Threads
 )
 
+# Windows socket library (Winsock)
+if(WIN32)
+    target_link_libraries(bingo_network PUBLIC
+            ws2_32
+    )
+endif()
+
 # Server application
 add_executable(bingo_server
         apps/server/main.cpp

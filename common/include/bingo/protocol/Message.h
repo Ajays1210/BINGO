@@ -16,7 +16,7 @@ namespace bingo::protocol {
         static constexpr std::uint32_t CURRENT_VERSION = 1;
 
         std::uint32_t version = CURRENT_VERSION;
-        MessageType type = MessageType::ERROR;
+        MessageType type = MessageType::ERROR_MESSAGE;
         std::uint64_t requestId = 0;
         nlohmann::json payload = nlohmann::json::object();
 

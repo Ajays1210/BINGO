@@ -334,7 +334,7 @@ void TcpServer::handleClient(
                 }
                 else {
                     result.type =
-                        bingo::protocol::MessageType::ERROR;
+                        bingo::protocol::MessageType::ERROR_MESSAGE;
 
                     result.payload = {
                         {"message",
@@ -424,7 +424,7 @@ void TcpServer::handleClient(
                 }
                 else {
                     result.type =
-                        bingo::protocol::MessageType::ERROR;
+                        bingo::protocol::MessageType::ERROR_MESSAGE;
 
                     result.payload = {
                         {"message",
@@ -475,7 +475,7 @@ void TcpServer::handleClient(
 
                 if (!success || !room.has_value()) {
                     result.type =
-                        bingo::protocol::MessageType::ERROR;
+                        bingo::protocol::MessageType::ERROR_MESSAGE;
 
                     result.payload = {
                         {"message",
@@ -758,7 +758,7 @@ void TcpServer::handleClient(
 
                 if (!validRequest) {
                     result.type =
-                        bingo::protocol::MessageType::ERROR;
+                        bingo::protocol::MessageType::ERROR_MESSAGE;
 
                     result.payload = {
                         {"message",
@@ -843,7 +843,7 @@ void TcpServer::handleClient(
 
                 if (!validNumber) {
                     result.type =
-                        bingo::protocol::MessageType::ERROR;
+                        bingo::protocol::MessageType::ERROR_MESSAGE;
 
                     result.payload = {
                         {"message", "Invalid number. Enter an integer."}
@@ -965,7 +965,7 @@ void TcpServer::handleClient(
 
                 if (!gameFound) {
                     result.type =
-                        bingo::protocol::MessageType::ERROR;
+                        bingo::protocol::MessageType::ERROR_MESSAGE;
 
                     result.payload = {
                         {"message", "You are not in an active game"}
@@ -1011,7 +1011,7 @@ void TcpServer::handleClient(
                     }
 
                     result.type =
-                        bingo::protocol::MessageType::ERROR;
+                        bingo::protocol::MessageType::ERROR_MESSAGE;
 
                     result.payload = {
                         {"message", errorMessage}
@@ -1120,7 +1120,7 @@ void TcpServer::handleClient(
             }
             else {
                 result.type =
-                    bingo::protocol::MessageType::ERROR;
+                    bingo::protocol::MessageType::ERROR_MESSAGE;
 
                 result.payload = {
                     {"message", "Unsupported request"}

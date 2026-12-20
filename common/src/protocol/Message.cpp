@@ -21,7 +21,7 @@ std::string_view toString(MessageType type) {
         case MessageType::PLAYER_DISCONNECTED: return "PLAYER_DISCONNECTED";
         case MessageType::GAME_OVER: return "GAME_OVER";
         case MessageType::REMATCH: return "REMATCH";
-        case MessageType::ERROR: return "ERROR";
+        case MessageType::ERROR_MESSAGE: return "ERROR";
     }
 
     throw std::invalid_argument("Unknown message type");
@@ -44,7 +44,7 @@ std::optional<MessageType> messageTypeFromString(
     if (value == "PLAYER_DISCONNECTED") return MessageType::PLAYER_DISCONNECTED;
     if (value == "GAME_OVER") return MessageType::GAME_OVER;
     if (value == "REMATCH") return MessageType::REMATCH;
-    if (value == "ERROR") return MessageType::ERROR;
+    if (value == "ERROR") return MessageType::ERROR_MESSAGE;
 
     return std::nullopt;
 }
