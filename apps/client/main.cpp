@@ -628,8 +628,6 @@ int main() {
 
         std::cout << "Connected to BINGO Server!\n";
 
-        std::cout << "Connected to BINGO Server!\n";
-
         bingo::protocol::Message connectMessage;
 
         connectMessage.type =
