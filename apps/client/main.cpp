@@ -603,7 +603,16 @@ int main(int argc, char* argv[]) {
         std::getline(std::cin, playerName);
 
         if (playerName.empty()) {
-            std::cerr << "Player name cannot be empty.\n";
+            throw std::runtime_error("Player name cannot be empty");
+        }
+
+        if (playerName.size() >
+            bingo::protocol::Message::MAX_PLAYER_NAME_LENGTH) {
+            throw std::runtime_error("Player name exceeds maximum length");
+            }
+
+        if (playerName.size() > bingo::protocol::Message::MAX_PLAYER_NAME_LENGTH) {
+            std::cerr << "Player name cannot exceed 20 characters.\n";
             return 1;
         }
 
