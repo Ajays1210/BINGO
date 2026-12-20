@@ -285,6 +285,11 @@ void TcpServer::handleClient(
             throw std::runtime_error("Player name cannot be empty");
         }
 
+        if (playerName.size() >
+            bingo::protocol::Message::MAX_PLAYER_NAME_LENGTH) {
+            throw std::runtime_error("Player name exceeds maximum length");
+        }
+
         playerId = nextPlayerId.fetch_add(1);
 
         auto session = std::make_shared<ClientSession>();

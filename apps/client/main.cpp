@@ -608,11 +608,9 @@ int main(int argc, char* argv[]) {
 
         if (playerName.size() >
             bingo::protocol::Message::MAX_PLAYER_NAME_LENGTH) {
-            throw std::runtime_error("Player name exceeds maximum length");
-            }
-
-        if (playerName.size() > bingo::protocol::Message::MAX_PLAYER_NAME_LENGTH) {
-            std::cerr << "Player name cannot exceed 20 characters.\n";
+            std::cerr << "Player name cannot exceed "
+                      << bingo::protocol::Message::MAX_PLAYER_NAME_LENGTH
+                      << " characters.\n";
             return 1;
         }
 
