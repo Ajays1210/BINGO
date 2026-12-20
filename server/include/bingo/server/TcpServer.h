@@ -34,9 +34,14 @@ namespace bingo::server {
         // Controls server shutdown.
         std::atomic<bool> stopping{false};
 
-        // Tracks client handler threads.
+        // Tracks client handler threads and their completion status.
+        struct ClientThread {
+            std::thread thread;
+            std::shared_ptr<std::atomic<bool>> finished;
+        };
+
         std::mutex clientThreadsMutex;
-        std::vector<std::thread> clientThreads;
+        std::vector<ClientThread> clientThreads;
 
         // Tracks every accepted connection, including clients that have not
         // completed the CONNECT handshake yet.

@@ -98,7 +98,6 @@ bool TcpServer::sendToPlayer(
     }
 }
 
-
 void TcpServer::run() {
     std::cout << "BINGO Server is listening on port "
               << acceptor.local_endpoint().port()
@@ -115,6 +114,32 @@ void TcpServer::run() {
     }
 
     while (!stopping.load()) {
+        // Reap client threads whose handlers have finished.
+        std::vector<ClientThread> finishedThreads;
+
+        {
+            std::lock_guard<std::mutex> lock(clientThreadsMutex);
+
+            auto it = clientThreads.begin();
+
+            while (it != clientThreads.end()) {
+                if (it->finished && it->finished->load()) {
+                    finishedThreads.push_back(std::move(*it));
+                    it = clientThreads.erase(it);
+                }
+                else {
+                    ++it;
+                }
+            }
+        }
+
+        // Join outside the mutex.
+        for (auto& clientThread : finishedThreads) {
+            if (clientThread.thread.joinable()) {
+                clientThread.thread.join();
+            }
+        }
+
         bingo::network::TcpConnection::TcpSocket socket(
             acceptor.get_executor()
         );
@@ -145,8 +170,7 @@ void TcpServer::run() {
             std::move(socket)
         );
 
-        // Register the connection before starting its handler. The shutdown
-        // path can now close it even if the client never sends CONNECT.
+        // Register the connection before starting its handler.
         {
             std::lock_guard<std::mutex> lock(activeConnectionsMutex);
 
@@ -163,17 +187,43 @@ void TcpServer::run() {
             std::cout << "\nNew client connection accepted.\n";
         }
 
-        // Store the thread instead of detaching it.
+        // Store the thread and track when its handler finishes.
         try {
+            auto finished = std::make_shared<std::atomic<bool>>(false);
+
             std::lock_guard<std::mutex> lock(clientThreadsMutex);
 
-            clientThreads.emplace_back(
-                &TcpServer::handleClient,
-                this,
-                client
+            clientThreads.emplace_back();
+
+            auto& clientThread = clientThreads.back();
+            clientThread.finished = finished;
+
+            clientThread.thread = std::thread(
+                [this, client, finished]() {
+                    struct CompletionGuard {
+                        std::shared_ptr<std::atomic<bool>> flag;
+
+                        ~CompletionGuard() {
+                            flag->store(true);
+                        }
+                    };
+
+                    CompletionGuard guard{finished};
+
+                    handleClient(client);
+                }
             );
         }
         catch (...) {
+            {
+                std::lock_guard<std::mutex> lock(clientThreadsMutex);
+
+                if (!clientThreads.empty() &&
+                    !clientThreads.back().thread.joinable()) {
+                    clientThreads.pop_back();
+                }
+            }
+
             {
                 std::lock_guard<std::mutex> lock(activeConnectionsMutex);
                 activeConnections.erase(client);
@@ -184,15 +234,23 @@ void TcpServer::run() {
         }
     }
 
-    // Wait for all client handlers to finish.
     {
         std::lock_guard<std::mutex> lock(outputMutex);
         std::cout << "Waiting for client threads to finish...\n";
     }
 
-    for (auto& clientThread : clientThreads) {
-        if (clientThread.joinable()) {
-            clientThread.join();
+    // Move remaining threads out of the shared list.
+    std::vector<ClientThread> threadsToJoin;
+
+    {
+        std::lock_guard<std::mutex> lock(clientThreadsMutex);
+        threadsToJoin.swap(clientThreads);
+    }
+
+    // Join remaining client handlers outside the mutex.
+    for (auto& clientThread : threadsToJoin) {
+        if (clientThread.thread.joinable()) {
+            clientThread.thread.join();
         }
     }
 
