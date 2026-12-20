@@ -29,7 +29,6 @@ struct ClientMessageQueue {
 
     std::mutex mutex;
     std::condition_variable condition;
-    std::mutex outputMutex;
 
     bool gameStarted = false;
     bool gameOver = false;
@@ -127,7 +126,7 @@ void receiveMessages(
                     bingo::protocol::MessageType::PLAYER_READY) {
 
                     std::lock_guard<std::mutex> outputLock(
-                        messageQueue.outputMutex
+                    bingo::platform::TerminalInput::outputMutex()
                     );
 
                     std::cout << "\nPlayer "
@@ -143,6 +142,58 @@ void receiveMessages(
                         message.payload.at("current_player_id")
                             .get<std::uint64_t>();
 
+                    {
+                        std::lock_guard<std::mutex> outputLock(
+                            bingo::platform::TerminalInput::outputMutex()
+                        );
+
+                        std::cout << "\n=====================================\n";
+                        std::cout << "          BINGO GAME STARTED!\n";
+                        std::cout << "=====================================\n";
+
+                        const auto& players =
+                            message.payload.at("players");
+
+                        std::cout << "\nPlayers:\n";
+
+                        for (const auto& player : players) {
+                            std::cout << "Player "
+                                      << player.at("player_id")
+                                             .get<std::uint64_t>()
+                                      << ": "
+                                      << player.at("player_name")
+                                             .get<std::string>()
+                                      << '\n';
+                        }
+
+                        const std::uint64_t yourPlayerId =
+                            message.payload.at("player_id")
+                                .get<std::uint64_t>();
+
+                        std::cout << "\nYour Player ID: "
+                                  << yourPlayerId << '\n';
+
+                        std::cout << "First turn belongs to Player "
+                                  << currentPlayerId << ".\n";
+
+                        if (yourPlayerId == currentPlayerId) {
+                            std::cout << "You get the first turn!\n";
+                        }
+                        else {
+                            std::cout << "Waiting for the other player's turn.\n";
+                        }
+
+                        displayBoard(
+                            message.payload.at("board"),
+                            nlohmann::json::array()
+                        );
+
+                        std::cout << "\nYour board is ready!\n";
+                        std::cout << "=====================================\n";
+                        std::cout.flush();
+                    }
+
+                    // Enable the game input only after the complete screen is printed.
                     {
                         std::lock_guard<std::mutex> lock(
                             messageQueue.mutex
@@ -165,58 +216,10 @@ void receiveMessages(
                     }
 
                     messageQueue.condition.notify_all();
-
-                    std::lock_guard<std::mutex> outputLock(
-                        messageQueue.outputMutex
-                    );
-
-                    std::cout << "\n=====================================\n";
-                    std::cout << "          BINGO GAME STARTED!\n";
-                    std::cout << "=====================================\n";
-
-                    const auto& players =
-                        message.payload.at("players");
-
-                    std::cout << "\nPlayers:\n";
-
-                    for (const auto& player : players) {
-                        std::cout << "Player "
-                                  << player.at("player_id")
-                                         .get<std::uint64_t>()
-                                  << ": "
-                                  << player.at("player_name")
-                                         .get<std::string>()
-                                  << '\n';
-                    }
-
-                    const std::uint64_t yourPlayerId =
-                        message.payload.at("player_id")
-                            .get<std::uint64_t>();
-
-                    std::cout << "\nYour Player ID: "
-                              << yourPlayerId << '\n';
-
-                    std::cout << "First turn belongs to Player "
-                              << currentPlayerId << ".\n";
-
-                    if (yourPlayerId == currentPlayerId) {
-                        std::cout << "You get the first turn!\n";
-                    }
-                    else {
-                        std::cout << "Waiting for the other player's turn.\n";
-                    }
-
-                    displayBoard(
-                        message.payload.at("board"),
-                        nlohmann::json::array()
-                    );
-
-                    std::cout << "\nYour board is ready!\n";
-                    std::cout << "=====================================\n";
                 }
 
                 else if (message.type ==
-                         bingo::protocol::MessageType::GAME_STATE) {
+         bingo::protocol::MessageType::GAME_STATE) {
 
                     const std::uint64_t callerPlayerId =
                         message.payload.at("caller_player_id")
@@ -238,6 +241,39 @@ void receiveMessages(
                         message.payload.at("game_over")
                             .get<bool>();
 
+                    // Print the complete game state before enabling the next turn.
+                    {
+                        std::lock_guard<std::mutex> outputLock(
+                            bingo::platform::TerminalInput::outputMutex()
+                        );
+
+                        std::cout << "\n=====================================\n";
+                        std::cout << "          GAME STATE UPDATED\n";
+                        std::cout << "=====================================\n";
+
+                        std::cout << "Player "
+                                  << callerPlayerId
+                                  << " called number "
+                                  << calledNumber << ".\n";
+
+                        std::cout << "Your completed lines: "
+                                  << completedLines << " / 5\n";
+
+                        displayBoard(
+                            message.payload.at("board"),
+                            message.payload.at("number_history")
+                        );
+
+                        if (!gameOver) {
+                            std::cout << "Next turn: Player "
+                                      << nextPlayerId << ".\n";
+                        }
+
+                        std::cout << "=====================================\n";
+                        std::cout.flush();
+                    }
+
+                    // Update shared state only after printing is complete.
                     {
                         std::lock_guard<std::mutex> lock(
                             messageQueue.mutex
@@ -250,35 +286,7 @@ void receiveMessages(
                     }
 
                     messageQueue.condition.notify_all();
-
-                    std::lock_guard<std::mutex> outputLock(
-                        messageQueue.outputMutex
-                    );
-
-                    std::cout << "\n=====================================\n";
-                    std::cout << "          GAME STATE UPDATED\n";
-                    std::cout << "=====================================\n";
-
-                    std::cout << "Player "
-                              << callerPlayerId
-                              << " called number "
-                              << calledNumber << ".\n";
-
-                    std::cout << "Your completed lines: "
-                              << completedLines << " / 5\n";
-
-                    displayBoard(
-                        message.payload.at("board"),
-                        message.payload.at("number_history")
-                    );
-
-                    if (!gameOver) {
-                        std::cout << "Next turn: Player "
-                                  << nextPlayerId << ".\n";
-                    }
-
-                    std::cout << "=====================================\n";
-                }
+         }
 
                 else if (message.type ==
          bingo::protocol::MessageType::GAME_OVER) {
@@ -300,7 +308,7 @@ void receiveMessages(
                     {
                         // Print the complete GAME OVER screen first.
                         std::lock_guard<std::mutex> outputLock(
-                            messageQueue.outputMutex
+                            bingo::platform::TerminalInput::outputMutex()
                         );
 
                         std::cout << "\n=====================================\n";
@@ -354,7 +362,7 @@ void receiveMessages(
                     messageQueue.condition.notify_all();
 
                     std::lock_guard<std::mutex> outputLock(
-                        messageQueue.outputMutex
+                        bingo::platform::TerminalInput::outputMutex()
                     );
 
                     std::cout << "\n=====================================\n";
@@ -383,7 +391,7 @@ void receiveMessages(
                             .get<std::string>();
 
                     std::lock_guard<std::mutex> outputLock(
-                        messageQueue.outputMutex
+                        bingo::platform::TerminalInput::outputMutex()
                     );
 
                     if (status == "waiting") {
@@ -410,7 +418,7 @@ void receiveMessages(
 
             if (!messageQueue.stopped) {
                 std::lock_guard<std::mutex> outputLock(
-                    messageQueue.outputMutex
+                    bingo::platform::TerminalInput::outputMutex()
                 );
 
                 std::cerr << "\nConnection receiver stopped: "
@@ -1042,7 +1050,7 @@ int main() {
                     messageQueue.condition.notify_all();
 
                     std::lock_guard<std::mutex> outputLock(
-                        messageQueue.outputMutex
+                        bingo::platform::TerminalInput::outputMutex()
                     );
 
                     std::cout
@@ -1065,7 +1073,7 @@ int main() {
 
                 {
                     std::lock_guard<std::mutex> outputLock(
-                        messageQueue.outputMutex
+                        bingo::platform::TerminalInput::outputMutex()
                     );
 
                     std::cout
@@ -1091,7 +1099,7 @@ int main() {
                     messageQueue.condition.notify_all();
 
                     std::lock_guard<std::mutex> outputLock(
-                        messageQueue.outputMutex
+                        bingo::platform::TerminalInput::outputMutex()
                     );
 
                     std::cout << "\nMove rejected!\n";
@@ -1112,7 +1120,7 @@ int main() {
 
                 {
                     std::lock_guard<std::mutex> outputLock(
-                        messageQueue.outputMutex
+                        bingo::platform::TerminalInput::outputMutex()
                     );
 
                     std::cout << "\nMove accepted!\n";

@@ -176,7 +176,7 @@ void receiveMessages(
                     bingo::protocol::MessageType::PLAYER_READY) {
 
                     std::lock_guard<std::mutex> outputLock(
-                        messageQueue.outputMutex
+                        bingo::platform::TerminalInput::outputMutex()
                     );
 
                     std::cout << "\nPlayer "
@@ -216,7 +216,7 @@ void receiveMessages(
                     messageQueue.condition.notify_all();
 
                     std::lock_guard<std::mutex> outputLock(
-                        messageQueue.outputMutex
+                        bingo::platform::TerminalInput::outputMutex()
                     );
 
                     std::cout << "\n=====================================\n";
@@ -301,7 +301,7 @@ void receiveMessages(
                     messageQueue.condition.notify_all();
 
                     std::lock_guard<std::mutex> outputLock(
-                        messageQueue.outputMutex
+                        bingo::platform::TerminalInput::outputMutex()
                     );
 
                     std::cout << "\n=====================================\n";
@@ -346,7 +346,7 @@ void receiveMessages(
                     messageQueue.condition.notify_all();
 
                     std::lock_guard<std::mutex> outputLock(
-                        messageQueue.outputMutex
+                        bingo::platform::TerminalInput::outputMutex()
                     );
 
                     const bool tie =
@@ -390,7 +390,7 @@ void receiveMessages(
                     messageQueue.condition.notify_all();
 
                     std::lock_guard<std::mutex> outputLock(
-                        messageQueue.outputMutex
+                        bingo::platform::TerminalInput::outputMutex()
                     );
 
                     std::cout << "\n=====================================\n";
@@ -419,7 +419,7 @@ void receiveMessages(
                             .get<std::string>();
 
                     std::lock_guard<std::mutex> outputLock(
-                        messageQueue.outputMutex
+                        bingo::platform::TerminalInput::outputMutex()
                     );
 
                     if (status == "waiting") {
@@ -446,7 +446,7 @@ void receiveMessages(
 
             if (!messageQueue.stopped) {
                 std::lock_guard<std::mutex> outputLock(
-                    messageQueue.outputMutex
+                    bingo::platform::TerminalInput::outputMutex()
                 );
 
                 std::cerr << "\nConnection receiver stopped: "
@@ -1075,7 +1075,7 @@ int main() {
                     messageQueue.condition.notify_all();
 
                     std::lock_guard<std::mutex> outputLock(
-                        messageQueue.outputMutex
+                        bingo::platform::TerminalInput::outputMutex()
                     );
 
                     std::cout
@@ -1098,7 +1098,7 @@ int main() {
 
                 {
                     std::lock_guard<std::mutex> outputLock(
-                        messageQueue.outputMutex
+                        bingo::platform::TerminalInput::outputMutex()
                     );
 
                     std::cout
@@ -1124,7 +1124,7 @@ int main() {
                     messageQueue.condition.notify_all();
 
                     std::lock_guard<std::mutex> outputLock(
-                        messageQueue.outputMutex
+                        bingo::platform::TerminalInput::outputMutex()
                     );
 
                     std::cout << "\nMove rejected!\n";
@@ -1145,7 +1145,7 @@ int main() {
 
                 {
                     std::lock_guard<std::mutex> outputLock(
-                        messageQueue.outputMutex
+                        bingo::platform::TerminalInput::outputMutex()
                     );
 
                     std::cout << "\nMove accepted!\n";

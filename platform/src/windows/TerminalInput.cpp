@@ -1,4 +1,3 @@
-
 #include "bingo/platform/TerminalInput.h"
 
 #include <conio.h>
@@ -18,6 +17,11 @@ void discardPendingInput() {
     }
 }
 
+}
+
+std::mutex& TerminalInput::outputMutex() {
+    static std::mutex mutex;
+    return mutex;
 }
 
 std::optional<std::string> TerminalInput::readLine(
@@ -47,6 +51,8 @@ std::optional<std::string> TerminalInput::readLine(
             }
 
             if (!promptDisplayed) {
+                std::lock_guard<std::mutex> lock(outputMutex());
+
                 std::cout << prompt << std::flush;
                 promptDisplayed = true;
             }
@@ -80,6 +86,8 @@ std::optional<std::string> TerminalInput::readLine(
         }
 
         if (character == '\r') {
+            std::lock_guard<std::mutex> lock(outputMutex());
+
             std::cout << '\n';
             return input;
         }
@@ -87,6 +95,9 @@ std::optional<std::string> TerminalInput::readLine(
         if (character == 8) {
             if (!input.empty()) {
                 input.pop_back();
+
+                std::lock_guard<std::mutex> lock(outputMutex());
+
                 std::cout << "\b \b" << std::flush;
             }
 
@@ -95,6 +106,9 @@ std::optional<std::string> TerminalInput::readLine(
 
         if (character >= '0' && character <= '9') {
             input += static_cast<char>(character);
+
+            std::lock_guard<std::mutex> lock(outputMutex());
+
             std::cout << static_cast<char>(character) << std::flush;
         }
     }

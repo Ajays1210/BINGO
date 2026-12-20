@@ -1,4 +1,3 @@
-
 #include "bingo/platform/TerminalInput.h"
 
 #include <cerrno>
@@ -66,6 +65,10 @@ void discardPendingInput() {
 
 }
 
+std::mutex& TerminalInput::outputMutex() {
+    static std::mutex mutex;
+    return mutex;
+}
 
 std::optional<std::string> TerminalInput::readLine(
     const std::string& prompt,
@@ -96,6 +99,8 @@ std::optional<std::string> TerminalInput::readLine(
             }
 
             if (!promptDisplayed) {
+                std::lock_guard<std::mutex> lock(outputMutex());
+
                 std::cout << prompt << std::flush;
                 promptDisplayed = true;
             }
@@ -146,7 +151,8 @@ std::optional<std::string> TerminalInput::readLine(
         );
 
         if (bytesRead == -1) {
-            if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) {
+            if (errno == EINTR || errno == EAGAIN ||
+                errno == EWOULDBLOCK) {
                 continue;
             }
 
@@ -167,6 +173,8 @@ std::optional<std::string> TerminalInput::readLine(
         }
 
         if (character == '\n' || character == '\r') {
+            std::lock_guard<std::mutex> lock(outputMutex());
+
             std::cout << '\n';
             return input;
         }
@@ -174,6 +182,9 @@ std::optional<std::string> TerminalInput::readLine(
         if (character == 127 || character == '\b') {
             if (!input.empty()) {
                 input.pop_back();
+
+                std::lock_guard<std::mutex> lock(outputMutex());
+
                 std::cout << "\b \b" << std::flush;
             }
 
@@ -182,10 +193,12 @@ std::optional<std::string> TerminalInput::readLine(
 
         if (character >= '0' && character <= '9') {
             input += character;
+
+            std::lock_guard<std::mutex> lock(outputMutex());
+
             std::cout << character << std::flush;
         }
     }
 }
-
 
 }
