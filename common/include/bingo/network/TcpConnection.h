@@ -7,6 +7,7 @@
 #include <boost/asio.hpp>
 
 #include <cstdint>
+#include <mutex>
 #include <string>
 
 namespace bingo::network {
@@ -17,6 +18,7 @@ namespace bingo::network {
 
     private:
         TcpSocket socket;
+        std::mutex sendCloseMutex;
 
     public:
         explicit TcpConnection(boost::asio::io_context& ioContext);

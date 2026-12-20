@@ -26,6 +26,8 @@ void TcpConnection::connect(const std::string& host, std::uint16_t port) {
 }
 
 void TcpConnection::sendMessage(const bingo::protocol::Message& message) {
+    std::lock_guard<std::mutex> lock(sendCloseMutex);
+
     const std::string serializedMessage = message.serialize();
     const auto frame = bingo::protocol::Frame::encode(serializedMessage);
 
@@ -77,6 +79,8 @@ bool TcpConnection::isOpen() const {
 }
 
 void TcpConnection::close() {
+    std::lock_guard<std::mutex> lock(sendCloseMutex);
+
     if (socket.is_open()) {
         boost::system::error_code error;
 
