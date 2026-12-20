@@ -345,9 +345,37 @@ void receiveMessages(
                     messageQueue.condition.notify_all();
                 }
 
+
                 else if (message.type ==
                          bingo::protocol::MessageType::PLAYER_DISCONNECTED) {
 
+                    // Step 1: Print the complete disconnection screen first.
+                    {
+                        std::lock_guard<std::mutex> outputLock(
+                            bingo::platform::TerminalInput::outputMutex()
+                        );
+
+                        std::cout << "\n=====================================\n";
+                        std::cout << "       OPPONENT DISCONNECTED\n";
+                        std::cout << "=====================================\n";
+
+                        if (message.payload.contains("message") &&
+                            message.payload.at("message").is_string()) {
+
+                            std::cout << message.payload.at("message")
+                                             .get<std::string>() << '\n';
+                            }
+                        else {
+                            std::cout << "The other player disconnected.\n";
+                        }
+
+                        std::cout << "The game session has ended.\n";
+                        std::cout << "=====================================\n";
+
+                        std::cout.flush();
+                    }
+
+                    // Step 2: Update shared state after printing is complete.
                     {
                         std::lock_guard<std::mutex> lock(
                             messageQueue.mutex
@@ -359,29 +387,9 @@ void receiveMessages(
                         ++messageQueue.stateVersion;
                     }
 
+                    // Step 3: Wake up the main thread.
                     messageQueue.condition.notify_all();
-
-                    std::lock_guard<std::mutex> outputLock(
-                        bingo::platform::TerminalInput::outputMutex()
-                    );
-
-                    std::cout << "\n=====================================\n";
-                    std::cout << "       OPPONENT DISCONNECTED\n";
-                    std::cout << "=====================================\n";
-
-                    if (message.payload.contains("message") &&
-                        message.payload.at("message").is_string()) {
-
-                        std::cout << message.payload.at("message")
-                                         .get<std::string>() << '\n';
-                    }
-                    else {
-                        std::cout << "The other player disconnected.\n";
-                    }
-
-                    std::cout << "The game session has ended.\n";
-                    std::cout << "=====================================\n";
-                }
+                         }
 
                 else if (message.type ==
                          bingo::protocol::MessageType::REMATCH) {
