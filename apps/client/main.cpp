@@ -7,10 +7,12 @@
 
 #include <algorithm>
 #include <charconv>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
 #include <exception>
+#include <future>
 #include <functional>
 #include <iomanip>
 #include <iostream>
@@ -105,7 +107,7 @@ void displayBoard(
 }
 
 void receiveMessages(
-    bingo::network::TcpConnection& connection,
+    std::shared_ptr<bingo::network::TcpConnection> connection,
     ClientMessageQueue& messageQueue
 ) {
     try {
@@ -118,7 +120,24 @@ void receiveMessages(
                 }
             }
 
-            auto message = connection.receiveMessage();
+            auto messagePromise = std::make_shared<
+                std::promise<std::pair<boost::system::error_code,
+                                       bingo::protocol::Message>>>();
+            auto messageFuture = messagePromise->get_future();
+            connection->asyncReceiveMessage(
+                [messagePromise](const boost::system::error_code& error,
+                                 bingo::protocol::Message message) mutable {
+                    messagePromise->set_value(
+                        {error, std::move(message)});
+                });
+
+            auto [receiveError, message] = messageFuture.get();
+            if (receiveError) {
+                if (receiveError != boost::asio::error::operation_aborted) {
+                    throw boost::system::system_error(receiveError);
+                }
+                break;
+            }
 
             if (message.requestId == 0) {
 
@@ -588,12 +607,55 @@ void receiveKeyboardInput(
 
 int main(int argc, char* argv[]) {
     boost::asio::io_context ioContext;
-    bingo::network::TcpConnection connection(ioContext);
+    auto connection =
+        std::make_shared<bingo::network::TcpConnection>(ioContext);
+    using IoWork = boost::asio::executor_work_guard<
+        boost::asio::io_context::executor_type>;
+    std::optional<IoWork> ioWork;
+    std::thread ioThread;
+    bool asyncStarted = false;
 
     ClientMessageQueue messageQueue;
 
     std::thread receiverThread;
     std::thread inputThread;
+
+    auto stopNetworking = [&]() {
+        if (asyncStarted && ioThread.joinable()) {
+            auto closePromise = std::make_shared<
+                std::promise<boost::system::error_code>>();
+            auto closeFuture = closePromise->get_future();
+            const auto requestError = connection->asyncClose(
+                [closePromise](const boost::system::error_code& error) {
+                    closePromise->set_value(error);
+                });
+
+            if (requestError) {
+                // TcpConnection reports immediate mode/ownership errors by
+                // invoking the handler synchronously and posting no close work.
+                std::cerr << "Connection close completed with an error: "
+                          << requestError.message() << '\n';
+            } else {
+                if (closeFuture.wait_for(std::chrono::seconds(5)) !=
+                    std::future_status::ready) {
+                    std::cerr << "Connection close is taking longer than expected; "
+                                 "keeping the I/O worker alive until cancellation completes.\n";
+                }
+
+                // asyncClose completion follows the canceled receive
+                // callback. Keep io_context running until that callback has
+                // released receiveMessages() from messageFuture.get().
+                const auto closeError = closeFuture.get();
+                if (closeError) {
+                    std::cerr << "Connection close completed with an error: "
+                              << closeError.message() << '\n';
+                }
+            }
+
+            ioWork.reset();
+            ioThread.join();
+        }
+    };
 
     try {
 
@@ -641,7 +703,25 @@ int main(int argc, char* argv[]) {
         std::cout << "\nConnecting to BINGO Server at "
                   << serverAddress << ":4000...\n";
 
-        connection.connect(serverAddress, 4000);
+        ioWork.emplace(boost::asio::make_work_guard(ioContext));
+        ioThread = std::thread([&ioContext]() { ioContext.run(); });
+        asyncStarted = true;
+
+        auto connectPromise = std::make_shared<
+            std::promise<boost::system::error_code>>();
+        auto connectFuture = connectPromise->get_future();
+        connection->asyncConnect(serverAddress, 4000,
+            [connectPromise](const boost::system::error_code& error) {
+                connectPromise->set_value(error);
+            });
+        if (connectFuture.wait_for(std::chrono::seconds(15)) !=
+            std::future_status::ready) {
+            throw std::runtime_error("Timed out connecting to BINGO Server");
+        }
+        const auto connectError = connectFuture.get();
+        if (connectError) {
+            throw boost::system::system_error(connectError);
+        }
 
         std::cout << "Connected to BINGO Server!\n";
 
@@ -655,12 +735,47 @@ int main(int argc, char* argv[]) {
             {"player_name", playerName}
         };
 
-        connection.sendMessage(connectMessage);
+        auto sendAsyncAndWait = [&connection](
+            const bingo::protocol::Message& message) {
+            auto promise = std::make_shared<
+                std::promise<boost::system::error_code>>();
+            auto future = promise->get_future();
+            connection->asyncSendMessage(message,
+                [promise](const boost::system::error_code& error) {
+                    promise->set_value(error);
+                });
+            if (future.wait_for(std::chrono::seconds(10)) !=
+                std::future_status::ready) {
+                throw std::runtime_error("Timed out sending message");
+            }
+            const auto error = future.get();
+            if (error) throw boost::system::system_error(error);
+        };
+
+        sendAsyncAndWait(connectMessage);
 
         std::cout << "CONNECT message sent successfully!\n";
         std::cout << "\nWaiting for server response...\n";
 
-        const auto connectResponse = connection.receiveMessage();
+        auto receiveAsyncAndWait = [&connection]() {
+            auto promise = std::make_shared<std::promise<std::pair<
+                boost::system::error_code, bingo::protocol::Message>>>();
+            auto future = promise->get_future();
+            connection->asyncReceiveMessage(
+                [promise](const boost::system::error_code& error,
+                          bingo::protocol::Message message) mutable {
+                    promise->set_value({error, std::move(message)});
+                });
+            if (future.wait_for(std::chrono::seconds(30)) !=
+                std::future_status::ready) {
+                throw std::runtime_error("Timed out receiving message");
+            }
+            auto [error, message] = future.get();
+            if (error) throw boost::system::system_error(error);
+            return message;
+        };
+
+        const auto connectResponse = receiveAsyncAndWait();
 
         if (connectResponse.type !=
             bingo::protocol::MessageType::CONNECTED) {
@@ -682,7 +797,7 @@ int main(int argc, char* argv[]) {
 
         receiverThread = std::thread(
             receiveMessages,
-            std::ref(connection),
+            connection,
             std::ref(messageQueue)
         );
 
@@ -885,7 +1000,7 @@ int main(int argc, char* argv[]) {
                 continue;
             }
 
-            connection.sendMessage(request);
+            sendAsyncAndWait(request);
 
             std::cout << "\nRequest sent to server.\n";
             std::cout << "Waiting for server response...\n";
@@ -1096,7 +1211,7 @@ int main(int argc, char* argv[]) {
                     {"number", number}
                 };
 
-                connection.sendMessage(moveRequest);
+                sendAsyncAndWait(moveRequest);
 
                 {
                     std::lock_guard<std::mutex> outputLock(
@@ -1367,7 +1482,7 @@ int main(int argc, char* argv[]) {
                 {"room_id", currentRoomId}
             };
 
-            connection.sendMessage(rematchRequest);
+            sendAsyncAndWait(rematchRequest);
 
             std::cout << "\nRematch request sent!\n";
             std::cout << "Waiting for the other player...\n";
@@ -1496,7 +1611,7 @@ int main(int argc, char* argv[]) {
 
         messageQueue.condition.notify_all();
 
-        connection.close();
+        stopNetworking();
 
         if (receiverThread.joinable()) {
             receiverThread.join();
@@ -1517,7 +1632,7 @@ int main(int argc, char* argv[]) {
 
         messageQueue.condition.notify_all();
 
-        connection.close();
+        stopNetworking();
 
         if (inputThread.joinable()) {
             inputThread.join();
