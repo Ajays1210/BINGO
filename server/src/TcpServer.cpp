@@ -24,6 +24,10 @@ TcpServer::TcpServer(
     ) {
 }
 
+std::uint16_t TcpServer::getPort() const {
+    return acceptor.local_endpoint().port();
+}
+
 void TcpServer::stop() {
     // Prevent multiple shutdown attempts.
     if (stopping.exchange(true)) {

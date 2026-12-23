@@ -30,11 +30,8 @@ namespace bingo::server {
         boost::asio::ip::tcp::acceptor acceptor;
 
         std::atomic<std::uint64_t> nextPlayerId{1};
-
-        // Controls server shutdown.
         std::atomic<bool> stopping{false};
 
-        // Tracks client handler threads and their completion status.
         struct ClientThread {
             std::thread thread;
             std::shared_ptr<std::atomic<bool>> finished;
@@ -43,8 +40,6 @@ namespace bingo::server {
         std::mutex clientThreadsMutex;
         std::vector<ClientThread> clientThreads;
 
-        // Tracks every accepted connection, including clients that have not
-        // completed the CONNECT handshake yet.
         std::mutex activeConnectionsMutex;
         std::unordered_set<
             std::shared_ptr<bingo::network::TcpConnection>
@@ -64,13 +59,11 @@ namespace bingo::server {
 
         RoomManager roomManager;
 
-        // One Game object for each active game room.
         std::unordered_map<
             std::uint64_t,
             std::shared_ptr<Game>
         > games;
 
-        // Tracks players who have requested a rematch in each room.
         std::unordered_map<
             std::uint64_t,
             std::unordered_set<std::uint64_t>
@@ -90,6 +83,8 @@ namespace bingo::server {
             boost::asio::io_context& ioContext,
             std::uint16_t port
         );
+
+        std::uint16_t getPort() const;
 
         void run();
         void stop();

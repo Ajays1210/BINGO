@@ -486,22 +486,33 @@ public:
     }
 };
 
+
 bingo::protocol::Message waitForResponse(
     ClientMessageQueue& messageQueue,
     std::uint64_t requestId
 ) {
     std::unique_lock<std::mutex> lock(messageQueue.mutex);
 
-    messageQueue.condition.wait(lock, [&]() {
-        for (const auto& message : messageQueue.messages) {
-            if (message.requestId == requestId) {
-                return true;
+    const bool completed = messageQueue.condition.wait_for(
+        lock,
+        std::chrono::seconds(15),
+        [&]() {
+            for (const auto& message : messageQueue.messages) {
+                if (message.requestId == requestId) {
+                    return true;
+                }
             }
-        }
 
-        return messageQueue.stopped ||
-               messageQueue.opponentDisconnected;
-    });
+            return messageQueue.stopped ||
+                   messageQueue.opponentDisconnected;
+        }
+    );
+
+    if (!completed) {
+        throw std::runtime_error(
+            "Timed out waiting for server response"
+        );
+    }
 
     for (auto it = messageQueue.messages.begin();
          it != messageQueue.messages.end();
@@ -512,7 +523,7 @@ bingo::protocol::Message waitForResponse(
             messageQueue.messages.erase(it);
             return response;
         }
-    }
+         }
 
     // Return an ERROR response when the connection or room session ends.
     bingo::protocol::Message disconnectedResponse;
@@ -524,18 +535,17 @@ bingo::protocol::Message waitForResponse(
 
     if (messageQueue.opponentDisconnected) {
         disconnectedResponse.payload = {
-            {"message", "Your opponent disconnected"}
+                {"message", "Your opponent disconnected"}
         };
     }
     else {
         disconnectedResponse.payload = {
-            {"message", "Connection to BINGO Server was lost"}
+                {"message", "Connection to BINGO Server was lost"}
         };
     }
 
     return disconnectedResponse;
 }
-
 
 std::optional<std::string> readMenuInput(
     ClientMessageQueue& messageQueue,
