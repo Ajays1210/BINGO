@@ -24,7 +24,7 @@ TcpServer::TcpServer(
     ) {
 }
 
-    void TcpServer::stop() {
+void TcpServer::stop() {
     // Prevent multiple shutdown attempts.
     if (stopping.exchange(true)) {
         return;
@@ -45,17 +45,62 @@ TcpServer::TcpServer(
                   << error.message() << '\n';
     }
 
-    // Disconnect every accepted connection, including clients that have not
-    // completed the CONNECT handshake and therefore have no player session.
+    // Take snapshots while holding the registry locks.
+    // Never close sockets while holding these registry locks.
+    std::vector<std::shared_ptr<ClientSession>> sessions;
+    std::vector<std::shared_ptr<bingo::network::TcpConnection>>
+        connections;
+
+    {
+        std::lock_guard<std::mutex> lock(playersMutex);
+
+        sessions.reserve(clientSessions.size());
+
+        for (const auto& [playerId, session] : clientSessions) {
+            (void)playerId;
+            sessions.push_back(session);
+        }
+    }
+
     {
         std::lock_guard<std::mutex> lock(activeConnectionsMutex);
 
+        connections.reserve(activeConnections.size());
+
         for (const auto& connection : activeConnections) {
+            connections.push_back(connection);
+        }
+    }
+
+    // Close registered player connections while holding their send mutex.
+    // This prevents shutdown from racing with sendToPlayer().
+    std::unordered_set<
+        std::shared_ptr<bingo::network::TcpConnection>
+    > registeredConnections;
+
+    for (const auto& session : sessions) {
+        if (!session || !session->connection) {
+            continue;
+        }
+
+        registeredConnections.insert(session->connection);
+
+        std::lock_guard<std::mutex> lock(session->sendMutex);
+        session->connection->close();
+    }
+
+    // Also close connections that have not completed the CONNECT handshake.
+    for (const auto& connection : connections) {
+        if (registeredConnections.find(connection) ==
+            registeredConnections.end()) {
             connection->close();
         }
     }
 
-    std::cout << "Server shutdown initiated.\n";
+    {
+        std::lock_guard<std::mutex> lock(outputMutex);
+        std::cout << "Server shutdown initiated.\n";
+    }
 }
 
 bool TcpServer::sendToPlayer(
@@ -299,6 +344,13 @@ void TcpServer::handleClient(
 
         {
             std::lock_guard<std::mutex> lock(playersMutex);
+
+            // Do not register a player after shutdown has started.
+            if (stopping.load()) {
+                throw std::runtime_error(
+                    "Server is shutting down"
+                );
+            }
 
             players[playerId] = playerName;
             clientSessions[playerId] = session;
