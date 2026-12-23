@@ -31,10 +31,79 @@ void TcpConnection::connect(const std::string& host, std::uint16_t port) {
         expected == Mode::Asynchronous) {
         throw std::logic_error("Cannot use synchronous connect in asynchronous mode");
     }
-    boost::asio::ip::tcp::resolver resolver(socket.get_executor());
-    const auto endpoints = resolver.resolve(host, std::to_string(port));
+    boost::asio::ip::tcp::resolver syncResolver(socket.get_executor());
+    const auto endpoints = syncResolver.resolve(host, std::to_string(port));
     boost::asio::connect(socket, endpoints);
     publishedState.store(State::Open, std::memory_order_release);
+}
+
+void TcpConnection::asyncConnect(const std::string& host, std::uint16_t port,
+                                 ConnectHandler handler) {
+    auto self = weak_from_this().lock();
+    Mode expected = Mode::Unselected;
+    if (!self || (!mode.compare_exchange_strong(expected, Mode::Asynchronous) &&
+                  expected == Mode::Synchronous)) {
+        invokeSafely(handler, boost::asio::error::operation_not_supported);
+        return;
+    }
+
+    boost::asio::post(strand,
+        [this, self, host, port, handler = std::move(handler)]() mutable {
+            if (asyncClosing) {
+                invokeSafely(handler, boost::asio::error::operation_aborted);
+                return;
+            }
+            if (resolver || socket.is_open()) {
+                invokeSafely(handler, boost::asio::error::already_started);
+                return;
+            }
+
+            resolver = std::make_shared<boost::asio::ip::tcp::resolver>(
+                socket.get_executor());
+            ++activeOperations;
+            resolver->async_resolve(host, std::to_string(port),
+                boost::asio::bind_executor(strand,
+                    [this, self, handler = std::move(handler)](
+                        const boost::system::error_code& resolveError,
+                        boost::asio::ip::tcp::resolver::results_type endpoints) mutable {
+                        if (resolveError || asyncClosing) {
+                            const auto result = asyncClosing
+                                ? boost::asio::error::operation_aborted
+                                : resolveError;
+                            resolver.reset();
+                            publishedState.store(State::Closed,
+                                                 std::memory_order_release);
+                            invokeSafely(handler, result);
+                            operationFinished();
+                            return;
+                        }
+
+                        boost::asio::async_connect(socket, endpoints,
+                            boost::asio::bind_executor(strand,
+                                [this, self, handler = std::move(handler)](
+                                    const boost::system::error_code& connectError,
+                                    const boost::asio::ip::tcp::endpoint&) mutable {
+                                    resolver.reset();
+                                    if (connectError || asyncClosing) {
+                                        boost::system::error_code ignored;
+                                        socket.close(ignored);
+                                        publishedState.store(State::Closed,
+                                                             std::memory_order_release);
+                                        invokeSafely(handler,
+                                            asyncClosing
+                                                ? boost::system::error_code(
+                                                      boost::asio::error::operation_aborted)
+                                                : connectError);
+                                    } else {
+                                        publishedState.store(State::Open,
+                                                             std::memory_order_release);
+                                        invokeSafely(handler,
+                                                     boost::system::error_code{});
+                                    }
+                                    operationFinished();
+                                }));
+                    }));
+        });
 }
 
 void TcpConnection::sendMessage(const bingo::protocol::Message& message) {
@@ -235,6 +304,7 @@ boost::system::error_code TcpConnection::asyncClose(CloseHandler handler) {
             asyncClosing = true;
             publishedState.store(State::Closing, std::memory_order_release);
             boost::system::error_code ignored;
+            if (resolver) resolver->cancel();
             socket.cancel(ignored);
             socket.shutdown(TcpSocket::shutdown_both, ignored);
             socket.close(ignored);

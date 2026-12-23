@@ -22,6 +22,8 @@ namespace bingo::network {
         using TcpSocket = boost::asio::ip::tcp::socket;
         using MessageHandler = std::function<void(
             const boost::system::error_code&, bingo::protocol::Message)>;
+        using ConnectHandler = std::function<void(
+            const boost::system::error_code&)>;
         using SendHandler = std::function<void(const boost::system::error_code&)>;
         using CloseHandler = std::function<void(const boost::system::error_code&)>;
         enum class State { Open, Closing, Closed };
@@ -35,6 +37,7 @@ namespace bingo::network {
         std::atomic<Mode> mode{Mode::Unselected};
         std::atomic<State> publishedState{State::Closed};
         bool asyncClosing = false;
+        std::shared_ptr<boost::asio::ip::tcp::resolver> resolver;
         bool readActive = false;
         std::size_t activeOperations = 0;
         std::deque<CloseHandler> closeHandlers;
@@ -54,6 +57,8 @@ namespace bingo::network {
         explicit TcpConnection(TcpSocket&& acceptedSocket);
 
         void connect(const std::string& host, std::uint16_t port);
+        void asyncConnect(const std::string& host, std::uint16_t port,
+                          ConnectHandler handler);
         void sendMessage(const bingo::protocol::Message& message);
         bingo::protocol::Message receiveMessage();
 

@@ -5,6 +5,7 @@
 #include <atomic>
 #include <chrono>
 #include <iostream>
+#include <future>
 #include <set>
 #include <thread>
 #include <vector>
@@ -158,7 +159,7 @@ int main() {
         mismatchReported = error == boost::asio::error::operation_not_supported;
     });
     syncIo.run();
-    if (!mismatchReported) return 1;
+    if (!mismatchReported) { std::cerr << "sync mismatch failed\n"; return 1; }
 
     boost::asio::io_context asyncIo;
     auto asyncConnection = std::make_shared<bingo::network::TcpConnection>(asyncIo);
@@ -182,7 +183,7 @@ int main() {
     } catch (const std::logic_error&) {
         syncCloseRejected = true;
     }
-    if (!syncSendRejected || !syncReceiveRejected || !syncCloseRejected) return 1;
+    if (!syncSendRejected || !syncReceiveRejected || !syncCloseRejected) { std::cerr << "mode mismatch failed\n"; return 1; }
 
     boost::asio::io_context writeIo;
     Tcp::acceptor writeAcceptor(writeIo, Tcp::endpoint(Tcp::v4(), 0));
@@ -214,6 +215,118 @@ int main() {
                   << " open=" << writeConnection->isOpen()
                   << " error=" << writeResult.message() << '\n';
         return 1;
+    }
+
+    {
+        boost::asio::io_context connectIo;
+        Tcp::acceptor connectAcceptor(connectIo, Tcp::endpoint(Tcp::v4(), 0));
+        Tcp::socket acceptedPeer(connectIo);
+        std::promise<boost::system::error_code> acceptPromise;
+        auto acceptFuture = acceptPromise.get_future();
+        connectAcceptor.async_accept(acceptedPeer,
+            [&](const boost::system::error_code& error) {
+                acceptPromise.set_value(error);
+            });
+        auto connect = std::make_shared<bingo::network::TcpConnection>(connectIo);
+        std::promise<boost::system::error_code> connectPromise;
+        auto connectFuture = connectPromise.get_future();
+        int connectCallbacks = 0;
+        connect->asyncConnect("127.0.0.1", connectAcceptor.local_endpoint().port(),
+            [&](const auto& error) {
+                ++connectCallbacks;
+                connectPromise.set_value(error);
+            });
+        connectIo.run_for(3s);
+        if (connectFuture.wait_for(0s) != std::future_status::ready ||
+            acceptFuture.wait_for(0s) != std::future_status::ready ||
+            connectFuture.get() || acceptFuture.get() ||
+            connectCallbacks != 1 || !connect->isOpen()) { std::cerr << "success connect failed\n"; return 1; }
+        connect->asyncClose();
+        connectIo.restart();
+        connectIo.run_for(1s);
+        if (connect->isOpen()) return 1;
+    }
+
+    {
+        boost::asio::io_context resolveIo;
+        auto failedConnection =
+            std::make_shared<bingo::network::TcpConnection>(resolveIo);
+        std::promise<boost::system::error_code> resultPromise;
+        auto resultFuture = resultPromise.get_future();
+        failedConnection->asyncConnect("invalid.invalid", 4000,
+            [&](const auto& error) { resultPromise.set_value(error); });
+        resolveIo.run_for(4s);
+        if (resultFuture.wait_for(0s) != std::future_status::ready ||
+            !resultFuture.get() || failedConnection->isOpen()) { std::cerr << "resolve test failed\n"; return 1; }
+    }
+
+    {
+        boost::asio::io_context refuseIo;
+        Tcp::acceptor unused(refuseIo, Tcp::endpoint(Tcp::v4(), 0));
+        const auto refusedPort = unused.local_endpoint().port();
+        unused.close();
+        auto refusedConnection =
+            std::make_shared<bingo::network::TcpConnection>(refuseIo);
+        std::promise<boost::system::error_code> resultPromise;
+        auto resultFuture = resultPromise.get_future();
+        refusedConnection->asyncConnect("127.0.0.1", refusedPort,
+            [&](const auto& error) { resultPromise.set_value(error); });
+        refuseIo.run_for(3s);
+        if (resultFuture.wait_for(0s) != std::future_status::ready ||
+            !resultFuture.get() || refusedConnection->isOpen()) { std::cerr << "refusal test failed\n"; return 1; }
+    }
+
+    {
+        boost::asio::io_context cancelIo;
+        auto cancelledConnection =
+            std::make_shared<bingo::network::TcpConnection>(cancelIo);
+        std::promise<boost::system::error_code> connectPromise;
+        auto connectFuture = connectPromise.get_future();
+        std::promise<boost::system::error_code> closePromise;
+        auto closeFuture = closePromise.get_future();
+        std::atomic<int> connectCallbacks{0};
+        std::atomic<int> closeCallbacks{0};
+        cancelledConnection->asyncConnect("localhost", 4000,
+            [&](const auto& error) {
+                ++connectCallbacks;
+                connectPromise.set_value(error);
+            });
+        if (cancelledConnection->asyncClose([&](const auto& error) {
+                ++closeCallbacks;
+                closePromise.set_value(error);
+            })) return 1;
+        cancelIo.run_for(3s);
+        if (connectFuture.wait_for(0s) != std::future_status::ready ||
+            closeFuture.wait_for(0s) != std::future_status::ready ||
+            !connectFuture.get() || closeFuture.get() ||
+            connectCallbacks != 1 || closeCallbacks != 1 ||
+            cancelledConnection->isOpen()) { std::cerr << "cancel test failed\n"; return 1; }
+    }
+
+    {
+        boost::asio::io_context syncConnectIo;
+        Tcp::acceptor syncAcceptor(syncConnectIo, Tcp::endpoint(Tcp::v4(), 0));
+        Tcp::socket acceptedPeer(syncConnectIo);
+        std::promise<boost::system::error_code> acceptPromise;
+        auto acceptFuture = acceptPromise.get_future();
+        syncAcceptor.async_accept(acceptedPeer,
+            [&](const boost::system::error_code& error) {
+                acceptPromise.set_value(error);
+            });
+        auto syncConnectedClient =
+            std::make_shared<bingo::network::TcpConnection>(syncConnectIo);
+        std::thread acceptThread([&] { syncConnectIo.run(); });
+        syncConnectedClient->connect("127.0.0.1", syncAcceptor.local_endpoint().port());
+        if (acceptFuture.wait_for(3s) != std::future_status::ready ||
+            acceptFuture.get() || !syncConnectedClient->isOpen()) {
+            std::cerr << "sync connect failed\n";
+            syncConnectedClient->close();
+            acceptThread.join();
+            return 1;
+        }
+        syncConnectedClient->close();
+        syncConnectIo.stop();
+        acceptThread.join();
     }
 
     std::cout << "TcpConnection asynchronous transport test passed\n";
