@@ -37,8 +37,7 @@ int main() {
 
     expect(created, "Create room");
     expect(roomId == 1001, "First room receives ID 1001");
-    expect(manager.getRoomCount() == 1,
-           "Room count after creation");
+    expect(manager.getRoomCount() == 1, "Room count after creation");
 
     // Test 2: Check initial room state.
     auto room = manager.getRoom(1001);
@@ -101,7 +100,7 @@ int main() {
     expect(!manager.joinRoom(9999, player3),
            "Reject join request for unknown room");
 
-    // Test 11: Reject an invalid player.
+    // Test 11: Reject an invalid player ID.
     const bingo::server::RoomPlayer invalidPlayer{0, "Invalid"};
 
     std::uint64_t invalidRoomId = 0;
@@ -111,7 +110,41 @@ int main() {
     expect(manager.getRoomCount() == 1,
            "Invalid player does not create a room");
 
-    // Test 12: Remove a player.
+    // Test 12: Reject a player with an empty name when creating a room.
+    const bingo::server::RoomPlayer emptyNamePlayer{4, ""};
+
+    expect(!manager.createRoom(emptyNamePlayer, invalidRoomId),
+           "Reject player with empty name when creating room");
+    expect(manager.getRoomCount() == 1,
+           "Empty-name player does not create a room");
+
+    // Test 13: Reject a player with an empty name when joining a room.
+    expect(!manager.joinRoom(1001, emptyNamePlayer),
+           "Reject player with empty name when joining room");
+
+    room = manager.getRoom(1001);
+
+    expect(room.has_value() && room->getPlayerCount() == 2,
+           "Invalid join does not change room membership");
+
+    // Test 14: Reject readiness request from an unknown player.
+    expect(!manager.setPlayerReady(1001, 999),
+           "Reject ready request from unknown player");
+    expect(manager.areAllPlayersReady(1001),
+           "Unknown ready request does not change readiness");
+
+    // Test 15: Reject removal of an unknown player.
+    expect(!manager.removePlayerFromRoom(1001, 999),
+           "Reject removal of unknown player");
+
+    room = manager.getRoom(1001);
+
+    expect(room.has_value() && room->getPlayerCount() == 2,
+           "Failed removal does not change room membership");
+    expect(room.has_value() && room->areAllPlayersReady(),
+           "Failed removal does not reset readiness");
+
+    // Test 16: Remove a player.
     expect(manager.removePlayerFromRoom(1001, 1),
            "Remove first player");
 
@@ -126,7 +159,7 @@ int main() {
     expect(room.has_value() && !room->isPlayerReady(2),
            "Remaining player's ready status is reset");
 
-    // Test 13: A new opponent must not inherit the previous pairing's readiness.
+    // Test 17: A new opponent must not inherit the previous pairing's readiness.
     expect(manager.joinRoom(1001, player3),
            "New player joins after previous opponent leaves");
     expect(!manager.isPlayerReady(1001, 2),
@@ -142,7 +175,7 @@ int main() {
     expect(manager.areAllPlayersReady(1001),
            "New pairing starts only after both players are ready");
 
-    // Test 14: Remove both players and verify automatic room deletion.
+    // Test 18: Remove both players and verify automatic room deletion.
     expect(manager.removePlayerFromRoom(1001, 2),
            "Remove remaining original player");
     expect(manager.removePlayerFromRoom(1001, 3),
@@ -152,7 +185,7 @@ int main() {
     expect(manager.getRoomCount() == 0,
            "Room count becomes zero");
 
-    // Test 14: Delete a room manually.
+    // Test 19: Delete a room manually.
     std::uint64_t secondRoomId = 0;
 
     const bool secondRoomCreated =
