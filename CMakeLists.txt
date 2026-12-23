@@ -70,10 +70,11 @@ target_link_libraries(bingo_network PUBLIC
         Threads::Threads
 )
 
-# Windows socket library (Winsock)
+# Windows socket libraries (Winsock)
 if(WIN32)
     target_link_libraries(bingo_network PUBLIC
             ws2_32
+            mswsock
     )
 endif()
 

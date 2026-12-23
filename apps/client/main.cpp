@@ -106,39 +106,70 @@ void displayBoard(
     std::cout << "\n\n======================================\n";
 }
 
-void receiveMessages(
-    std::shared_ptr<bingo::network::TcpConnection> connection,
-    ClientMessageQueue& messageQueue
-) {
-    try {
-        while (true) {
+class ClientReceiveLoop : public std::enable_shared_from_this<ClientReceiveLoop> {
+private:
+    std::shared_ptr<bingo::network::TcpConnection> connection;
+    std::shared_ptr<ClientMessageQueue> state;
+
+    void fail(const char* errorMessage, bool report) noexcept {
+        if (report) {
+            try {
+                std::lock_guard<std::mutex> outputLock(
+                    bingo::platform::TerminalInput::outputMutex());
+                std::cerr << "\nConnection receiver stopped: "
+                          << (errorMessage ? errorMessage : "unknown error")
+                          << '\n';
+            } catch (...) {
+            }
+        }
+
+        {
+            std::lock_guard<std::mutex> lock(state->mutex);
+            state->stopped = true;
+        }
+        state->condition.notify_all();
+    }
+
+    void scheduleNext() {
+        try {
             {
-                std::lock_guard<std::mutex> lock(messageQueue.mutex);
-
-                if (messageQueue.stopped) {
-                    break;
-                }
+                std::lock_guard<std::mutex> lock(state->mutex);
+                if (state->stopped) return;
             }
 
-            auto messagePromise = std::make_shared<
-                std::promise<std::pair<boost::system::error_code,
-                                       bingo::protocol::Message>>>();
-            auto messageFuture = messagePromise->get_future();
+            auto self = shared_from_this();
             connection->asyncReceiveMessage(
-                [messagePromise](const boost::system::error_code& error,
-                                 bingo::protocol::Message message) mutable {
-                    messagePromise->set_value(
-                        {error, std::move(message)});
+                [self](const boost::system::error_code& error,
+                       bingo::protocol::Message message) mutable {
+                    if (error) {
+                        const bool report =
+                            error != boost::asio::error::operation_aborted;
+                        if (report) {
+                            try {
+                                const auto text = error.message();
+                                self->fail(text.c_str(), true);
+                            } catch (...) {
+                                self->fail("receive failed", true);
+                            }
+                        } else {
+                            self->fail(nullptr, false);
+                        }
+                        return;
+                    }
+
+                    self->processMessage(std::move(message));
+                    self->scheduleNext();
                 });
+        } catch (const std::exception& exception) {
+            fail(exception.what(), true);
+        } catch (...) {
+            fail("failed to schedule asynchronous receive", true);
+        }
+    }
 
-            auto [receiveError, message] = messageFuture.get();
-            if (receiveError) {
-                if (receiveError != boost::asio::error::operation_aborted) {
-                    throw boost::system::system_error(receiveError);
-                }
-                break;
-            }
-
+    void processMessage(bingo::protocol::Message message) {
+        auto& messageQueue = *state;
+        try {
             if (message.requestId == 0) {
 
                 if (message.type ==
@@ -427,7 +458,7 @@ void receiveMessages(
                     }
                 }
 
-                continue;
+                return;
             }
 
             {
@@ -438,34 +469,22 @@ void receiveMessages(
 
             messageQueue.condition.notify_all();
         }
-    }
-    catch (const std::exception& exception) {
-        {
-            std::lock_guard<std::mutex> lock(messageQueue.mutex);
-
-            if (!messageQueue.stopped) {
-                std::lock_guard<std::mutex> outputLock(
-                    bingo::platform::TerminalInput::outputMutex()
-                );
-
-                std::cerr << "\nConnection receiver stopped: "
-                          << exception.what() << '\n';
-            }
-
-            messageQueue.stopped = true;
+        catch (const std::exception& exception) {
+            fail(exception.what(), true);
         }
-
-        messageQueue.condition.notify_all();
-        return;
     }
 
-    {
-        std::lock_guard<std::mutex> lock(messageQueue.mutex);
-        messageQueue.stopped = true;
+public:
+    ClientReceiveLoop(
+        std::shared_ptr<bingo::network::TcpConnection> connectionValue,
+        std::shared_ptr<ClientMessageQueue> queueValue)
+        : connection(std::move(connectionValue)), state(std::move(queueValue)) {
     }
 
-    messageQueue.condition.notify_all();
-}
+    void start() {
+        scheduleNext();
+    }
+};
 
 bingo::protocol::Message waitForResponse(
     ClientMessageQueue& messageQueue,
@@ -615,10 +634,11 @@ int main(int argc, char* argv[]) {
     std::thread ioThread;
     bool asyncStarted = false;
 
-    ClientMessageQueue messageQueue;
+    auto messageQueueOwner = std::make_shared<ClientMessageQueue>();
+    auto& messageQueue = *messageQueueOwner;
 
-    std::thread receiverThread;
     std::thread inputThread;
+    std::shared_ptr<ClientReceiveLoop> receiver;
 
     auto stopNetworking = [&]() {
         if (asyncStarted && ioThread.joinable()) {
@@ -643,8 +663,8 @@ int main(int argc, char* argv[]) {
                 }
 
                 // asyncClose completion follows the canceled receive
-                // callback. Keep io_context running until that callback has
-                // released receiveMessages() from messageFuture.get().
+                // callback. Keep io_context running until the receive loop
+                // has processed cancellation and stopped scheduling reads.
                 const auto closeError = closeFuture.get();
                 if (closeError) {
                     std::cerr << "Connection close completed with an error: "
@@ -757,25 +777,11 @@ int main(int argc, char* argv[]) {
         std::cout << "CONNECT message sent successfully!\n";
         std::cout << "\nWaiting for server response...\n";
 
-        auto receiveAsyncAndWait = [&connection]() {
-            auto promise = std::make_shared<std::promise<std::pair<
-                boost::system::error_code, bingo::protocol::Message>>>();
-            auto future = promise->get_future();
-            connection->asyncReceiveMessage(
-                [promise](const boost::system::error_code& error,
-                          bingo::protocol::Message message) mutable {
-                    promise->set_value({error, std::move(message)});
-                });
-            if (future.wait_for(std::chrono::seconds(30)) !=
-                std::future_status::ready) {
-                throw std::runtime_error("Timed out receiving message");
-            }
-            auto [error, message] = future.get();
-            if (error) throw boost::system::system_error(error);
-            return message;
-        };
+        receiver = std::make_shared<ClientReceiveLoop>(
+            connection, messageQueueOwner);
+        receiver->start();
 
-        const auto connectResponse = receiveAsyncAndWait();
+        const auto connectResponse = waitForResponse(messageQueue, 1);
 
         if (connectResponse.type !=
             bingo::protocol::MessageType::CONNECTED) {
@@ -794,12 +800,6 @@ int main(int argc, char* argv[]) {
                   << connectResponse.payload.at("player_name")
                          .get<std::string>()
                   << '\n';
-
-        receiverThread = std::thread(
-            receiveMessages,
-            connection,
-            std::ref(messageQueue)
-        );
 
         std::uint64_t requestId = 2;
         bool inRoom = false;
@@ -1613,10 +1613,6 @@ int main(int argc, char* argv[]) {
 
         stopNetworking();
 
-        if (receiverThread.joinable()) {
-            receiverThread.join();
-        }
-
         std::cout << "\nDisconnected from BINGO Server.\n";
     }
     catch (const std::exception& exception) {
@@ -1636,10 +1632,6 @@ int main(int argc, char* argv[]) {
 
         if (inputThread.joinable()) {
             inputThread.join();
-        }
-
-        if (receiverThread.joinable()) {
-            receiverThread.join();
         }
 
         return 1;
