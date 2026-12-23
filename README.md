@@ -2,33 +2,35 @@
 
 ## Overview
 
-BINGO is a two-player multiplayer Bingo game developed in C++20. It uses TCP networking to allow players to connect to a central server and play together.
+BINGO is a two-player multiplayer Bingo game developed in **C++20**. It uses TCP networking and a client-server architecture to allow two players to play together over a local network.
 
-The project is designed to run on both Linux and Windows, with a shared codebase and platform-specific terminal input handling.
+The project supports both Linux and Windows through a shared codebase, with platform-specific terminal input handling.
 
 ## Features
 
 - Two-player multiplayer gameplay.
 - Cross-platform support for Linux and Windows.
-- TCP communication using Boost.Asio.
-- JSON-based message protocol.
+- TCP networking using Boost.Asio.
+- JSON-based communication protocol.
+- Message framing over TCP.
 - Room creation and joining.
 - Player ready system.
 - Server-authoritative game logic.
 - Randomly generated 5×5 Bingo boards.
 - Turn-based number calling.
-- Row, column, and diagonal line detection.
+- Horizontal, vertical and diagonal line detection.
 - Rematch support.
 - Player disconnect detection and room cleanup.
-- Unit tests for protocol, framing, rooms, and game logic.
+- Asynchronous TCP networking.
+- Automated unit and integration tests.
 
 ## Technologies Used
 
 - **C++20** – Core programming language.
-- **CMake** – Build system.
+- **CMake** – Cross-platform build system.
 - **Boost.Asio** – TCP networking.
-- **nlohmann/json** – JSON message serialization.
-- **Threads** – Multithreading.
+- **nlohmann/json** – JSON serialization.
+- **Threads** – Concurrent client handling.
 - **Git and GitHub** – Version control.
 
 ## Project Structure
@@ -60,15 +62,13 @@ BINGO/
 
 - C++20-compatible compiler.
 - CMake 3.20 or newer.
-- Boost development libraries (including Boost.Asio).
-- nlohmann/json version 3.2.0 or newer.
+- Boost development libraries with Boost.Asio.
+- nlohmann/json 3.2.0 or newer.
 - Threads support.
 
-## Installation
+### Linux
 
-### Linux (Ubuntu / Debian-based distributions)
-
-Install the required dependencies:
+On Ubuntu or Debian-based distributions:
 
 ```bash
 sudo apt update
@@ -90,7 +90,7 @@ pacman -S --needed \
     mingw-w64-ucrt-x86_64-nlohmann-json
 ```
 
-Make sure CLion is configured to use the MSYS2 UCRT64 compiler and tools.
+Configure CLion to use the MSYS2 UCRT64 toolchain.
 
 ## Clone the Repository
 
@@ -101,111 +101,86 @@ cd BINGO
 
 ## Build Instructions
 
-The following commands work on both Linux and Windows terminals where CMake and the compiler are configured correctly.
-
-### 1. Configure the project
+### 1. Configure
 
 ```bash
 cmake -S . -B build
 ```
 
-### 2. Build the project
+### 2. Build
 
 ```bash
 cmake --build build --parallel
 ```
 
-The executables are generated in:
+The executables are generated in the `bin` directory inside the configured CMake build directory.
 
-```text
-build/bin/
-```
-
-The main executables are:
+Main executables:
 
 - `bingo_server`
 - `bingo_client`
 
 ## Running the Game
 
-BINGO uses a client-server architecture. One machine runs the server, and players connect using the client.
+BINGO uses a client-server architecture. One machine hosts the server, and both players connect through their clients.
 
 ### 1. Start the server
 
-On the machine hosting the game, run:
-
-**Linux:**
+Linux:
 
 ```bash
 ./build/bin/bingo_server
 ```
 
-**Windows:**
+Windows:
 
 ```powershell
 .\build\bin\bingo_server.exe
 ```
 
-The server listens for TCP connections on port **4000**.
+The server listens on TCP port **4000**.
 
-### 2. Start a client
+### 2. Start the clients
 
-On each player's machine, run:
-
-**Linux:**
+Linux:
 
 ```bash
 ./build/bin/bingo_client
 ```
 
-**Windows:**
+Windows:
 
 ```powershell
 .\build\bin\bingo_client.exe
 ```
 
-The client will ask:
+The client asks for the server IP address:
 
 ```text
 Enter BINGO Server IP address (press Enter for localhost):
 ```
 
 - For a game on the same machine, press Enter to use `127.0.0.1`.
-- For a game over a local network, enter the server machine's local IP address.
+- For LAN multiplayer, enter the local IP address of the server machine.
 
 For example:
 
 ```text
-10.192.99.148
+192.168.1.100
 ```
 
 Both players must connect to the same server.
 
-**Note:** For LAN multiplayer, both machines must be on a network that allows communication between them. The server machine's firewall must allow incoming TCP connections on port 4000.
-
-## Running Tests
-
-After building the project, run:
-
-```bash
-ctest --test-dir build --output-on-failure
-```
-
-The test suite covers:
-
-- Protocol serialization and validation.
-- TCP frame handling.
-- Room management.
-- Bingo game logic.
+**Network note:** The server machine's firewall must allow incoming TCP connections on port 4000. Both machines must be on a network that allows communication between them.
 
 ## How the Game Works
 
 1. The first player connects and creates a room.
 2. The second player connects and joins that room.
 3. Both players mark themselves as ready.
-4. The server starts the game and generates the game state.
+4. The server starts the game and provides each player with their board.
 5. Players take turns calling numbers from 1 to 25.
-6. The server validates moves and updates the game state.
+6. The server validates moves and broadcasts updated game states.
 7. The first player to complete five Bingo lines wins.
 
 Winning lines include:
@@ -221,41 +196,76 @@ Players can request a rematch after a game ends.
 The project separates responsibilities into several components:
 
 - **Client:** Handles player interaction and communicates with the server.
-- **Server:** Manages connections, rooms, player state, and game sessions.
+- **Server:** Manages connections, rooms, player state and game sessions.
 - **Protocol:** Defines JSON messages and TCP frame serialization.
 - **Network:** Handles TCP communication using Boost.Asio.
 - **Platform:** Provides platform-specific terminal input implementations.
-- **Tests:** Validate protocol, framing, room management, and game logic.
+- **Tests:** Validate protocol, framing, networking, room management, game logic and server integration.
 
 The server is authoritative: clients send requests, while the server validates moves and maintains the official game state.
 
+## Testing
+
+The project includes six automated test suites.
+
+Run all tests after building:
+
+```bash
+ctest --test-dir build --output-on-failure
+```
+
+Test coverage:
+
+| Test suite | Coverage |
+|---|---|
+| ProtocolTests | Message serialization and validation |
+| FrameTests | TCP message framing |
+| RoomTests | Room management |
+| GameTests | Bingo game logic |
+| TcpConnectionTests | TCP connection behavior |
+| ServerIntegrationTests | Real client-server integration |
+
+The server integration test verifies:
+
+- Two client connections and handshakes.
+- Room creation and joining.
+- Player readiness and game start.
+- Move acceptance and game-state broadcasting.
+- Opponent disconnect notification.
+- Server shutdown.
+
+**Verification:** All six test suites passed on both Linux and Windows during development.
+
 ## Development Status
 
-Current functionality:
+Implemented and verified:
 
-- Core multiplayer gameplay implemented.
-- Linux and Windows builds supported.
-- Linux-to-Windows LAN multiplayer tested.
-- Room creation and joining tested.
-- Ready system and turn handling tested.
-- Rematches tested.
-- Player disconnection and server-side cleanup tested.
-- Automated tests passing.
+- Core two-player multiplayer gameplay.
+- Linux and Windows builds.
+- TCP client-server communication.
+- Room creation and joining.
+- Ready system and turn handling.
+- Rematch support.
+- Player disconnection and server-side cleanup.
+- Automated unit and integration tests.
+- Linux-to-Windows LAN connection.
 
-Future improvements:
+### Future Improvements
 
-- Internet multiplayer hosting.
 - Graphical user interface.
+- Internet multiplayer hosting.
 - Further user experience improvements.
 
 ## Project Purpose
 
-This project is also a practical learning exercise focused on:
+This project is a practical learning exercise focused on:
 
 - Modern C++ programming.
 - TCP socket programming.
 - Client-server architecture.
+- Asynchronous networking.
 - Multithreading and synchronization.
 - Cross-platform development.
 - CMake and dependency management.
-- Unit testing and debugging.
+- Unit and integration testing.
+- Debugging and software design.
