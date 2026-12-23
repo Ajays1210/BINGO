@@ -3,11 +3,14 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <thread>
+#include <vector>
 
 using bingo::server::Game;
 using bingo::server::RoomPlayer;
@@ -439,7 +442,6 @@ int main() {
         );
     }
 
-
     // Test 23: Reject a player with ID zero.
     {
         auto invalidPlayers = players;
@@ -536,6 +538,61 @@ int main() {
             exceptionThrown,
             "Reject invalid starting-player index with supplied boards"
         );
+    }
+
+    // Test 28: Concurrent game creation.
+    {
+        constexpr std::size_t THREAD_COUNT = 8;
+        constexpr std::size_t GAMES_PER_THREAD = 100;
+
+        std::atomic<bool> allBoardsValid{true};
+        std::vector<std::thread> threads;
+
+        threads.reserve(THREAD_COUNT);
+
+        for (std::size_t i = 0; i < THREAD_COUNT; ++i) {
+            threads.emplace_back([&players, &allBoardsValid]() {
+                try {
+                    for (std::size_t gameIndex = 0;
+                         gameIndex < GAMES_PER_THREAD;
+                         ++gameIndex) {
+                        const Game concurrentGame(players);
+
+                        const Game::Board* firstBoard =
+                            concurrentGame.getBoard(1);
+
+                        const Game::Board* secondBoard =
+                            concurrentGame.getBoard(2);
+
+                        if (firstBoard == nullptr ||
+                            secondBoard == nullptr ||
+                            !isValidBoard(*firstBoard) ||
+                            !isValidBoard(*secondBoard)) {
+                            allBoardsValid.store(false);
+                            return;
+                        }
+                    }
+                }
+                catch (...) {
+                    allBoardsValid.store(false);
+                }
+            });
+        }
+
+        for (auto& thread : threads) {
+            thread.join();
+        }
+
+        expect(
+            allBoardsValid.load(),
+            "Concurrent game creation produces valid boards"
+        );
+
+        std::cout << "Concurrent test created "
+                  << THREAD_COUNT * GAMES_PER_THREAD
+                  << " games across "
+                  << THREAD_COUNT
+                  << " threads\n";
     }
 
     // Test summary.

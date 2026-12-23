@@ -2,6 +2,7 @@
 #include "bingo/server/Game.h"
 
 #include <algorithm>
+#include <mutex>
 #include <numeric>
 #include <random>
 #include <stdexcept>
@@ -79,12 +80,17 @@ void Game::generateBoard(Board& board) {
 
     static std::random_device randomDevice;
     static std::mt19937 generator(randomDevice());
+    static std::mutex generatorMutex;
 
-    std::shuffle(
-        numbers.begin(),
-        numbers.end(),
-        generator
-    );
+    {
+        std::lock_guard<std::mutex> lock(generatorMutex);
+
+        std::shuffle(
+            numbers.begin(),
+            numbers.end(),
+            generator
+        );
+    }
 
     std::size_t index = 0;
 
