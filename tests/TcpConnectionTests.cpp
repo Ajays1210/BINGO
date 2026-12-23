@@ -36,7 +36,11 @@ int main() {
     using Tcp = boost::asio::ip::tcp;
     Tcp::acceptor acceptor(io, Tcp::endpoint(Tcp::v4(), 0));
     Tcp::socket peer(io);
-    peer.connect(acceptor.local_endpoint());
+    peer.connect(Tcp::endpoint(
+        boost::asio::ip::address_v4::loopback(),
+        acceptor.local_endpoint().port()
+        )
+    );
     Tcp::socket accepted(io);
     acceptor.accept(accepted);
     auto connection = std::make_shared<bingo::network::TcpConnection>(std::move(accepted));
@@ -188,7 +192,11 @@ int main() {
     boost::asio::io_context writeIo;
     Tcp::acceptor writeAcceptor(writeIo, Tcp::endpoint(Tcp::v4(), 0));
     Tcp::socket writePeer(writeIo);
-    writePeer.connect(writeAcceptor.local_endpoint());
+    writePeer.connect(Tcp::endpoint(
+        boost::asio::ip::address_v4::loopback(),
+        writeAcceptor.local_endpoint().port()
+        )
+    );
     Tcp::socket writeAccepted(writeIo);
     writeAcceptor.accept(writeAccepted);
     auto writeConnection = std::make_shared<bingo::network::TcpConnection>(std::move(writeAccepted));
