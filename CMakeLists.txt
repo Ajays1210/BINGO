@@ -144,6 +144,14 @@ add_executable(bingo_game_tests
         tests/GameTests.cpp
 )
 
+add_executable(bingo_tcp_connection_tests
+        tests/TcpConnectionTests.cpp
+)
+
+target_link_libraries(bingo_tcp_connection_tests PRIVATE
+        bingo_network
+)
+
 target_link_libraries(bingo_game_tests PRIVATE
         bingo_network
 )
@@ -169,6 +177,13 @@ add_test(
         COMMAND bingo_game_tests
 )
 
+add_test(
+        NAME TcpConnectionTests
+        COMMAND bingo_tcp_connection_tests
+)
+
+set_tests_properties(TcpConnectionTests PROPERTIES TIMEOUT 15)
+
 # Compiler options
 set_project_options(bingo_protocol)
 set_project_options(bingo_network)
@@ -178,3 +193,4 @@ set_project_options(bingo_protocol_tests)
 set_project_options(bingo_frame_tests)
 set_project_options(bingo_room_tests)
 set_project_options(bingo_game_tests)
+set_project_options(bingo_tcp_connection_tests)
