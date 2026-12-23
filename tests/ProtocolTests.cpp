@@ -121,6 +121,75 @@ bool testInvalidPayload() {
            error == "Missing or invalid message payload";
 }
 
+    bool testNonObjectJson() {
+    nlohmann::json json = nlohmann::json::array();
+
+    std::string error;
+    const auto result = Message::fromJson(json, error);
+
+    return !result.has_value() &&
+           error == "Message must be a JSON object";
+}
+
+    bool testMissingMessageType() {
+    nlohmann::json json = {
+        {"version", 1},
+        {"request_id", 1001},
+        {"payload", nlohmann::json::object()}
+    };
+
+    std::string error;
+    const auto result = Message::fromJson(json, error);
+
+    return !result.has_value() &&
+           error == "Missing or invalid message type";
+}
+
+    bool testInvalidRequestIdType() {
+    nlohmann::json json = {
+        {"version", 1},
+        {"type", "CONNECT"},
+        {"request_id", "1001"},
+        {"payload", nlohmann::json::object()}
+    };
+
+    std::string error;
+    const auto result = Message::fromJson(json, error);
+
+    return !result.has_value() &&
+           error == "Missing or invalid request ID";
+}
+
+    bool testNegativeVersion() {
+    nlohmann::json json = {
+        {"version", -1},
+        {"type", "CONNECT"},
+        {"request_id", 1001},
+        {"payload", nlohmann::json::object()}
+    };
+
+    std::string error;
+    const auto result = Message::fromJson(json, error);
+
+    return !result.has_value() &&
+           error == "Protocol version cannot be negative";
+}
+
+    bool testFloatingPointVersion() {
+    nlohmann::json json = {
+        {"version", 1.5},
+        {"type", "CONNECT"},
+        {"request_id", 1001},
+        {"payload", nlohmann::json::object()}
+    };
+
+    std::string error;
+    const auto result = Message::fromJson(json, error);
+
+    return !result.has_value() &&
+           error == "Missing or invalid protocol version";
+}
+
 }
 
 int main() {
@@ -131,7 +200,12 @@ int main() {
         {"Unknown message type", testUnknownMessageType},
         {"Unsupported protocol version", testUnsupportedVersion},
         {"Negative request ID", testNegativeRequestId},
-        {"Invalid payload", testInvalidPayload}
+        {"Invalid payload", testInvalidPayload},
+        {"Non-object JSON", testNonObjectJson},
+        {"Missing message type", testMissingMessageType},
+        {"Invalid request ID type", testInvalidRequestIdType},
+        {"Negative protocol version", testNegativeVersion},
+        {"Floating-point protocol version", testFloatingPointVersion}
     };
 
     int passed = 0;

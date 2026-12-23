@@ -11,6 +11,7 @@
 
 using bingo::server::Game;
 using bingo::server::RoomPlayer;
+using bingo::server::Room;
 
 int passedTests = 0;
 int failedTests = 0;
@@ -435,6 +436,105 @@ int main() {
         expect(
             exceptionThrown,
             "Reject board containing an out-of-range number"
+        );
+    }
+
+
+    // Test 23: Reject a player with ID zero.
+    {
+        auto invalidPlayers = players;
+        invalidPlayers[0].playerId = 0;
+
+        bool exceptionThrown = false;
+
+        try {
+            Game invalidGame(invalidPlayers);
+        }
+        catch (const std::invalid_argument&) {
+            exceptionThrown = true;
+        }
+
+        expect(
+            exceptionThrown,
+            "Reject player with ID zero"
+        );
+    }
+
+    // Test 24: Reject an empty player name.
+    {
+        auto invalidPlayers = players;
+        invalidPlayers[0].playerName = "";
+
+        bool exceptionThrown = false;
+
+        try {
+            Game invalidGame(invalidPlayers);
+        }
+        catch (const std::invalid_argument&) {
+            exceptionThrown = true;
+        }
+
+        expect(
+            exceptionThrown,
+            "Reject player with empty name"
+        );
+    }
+
+    // Test 25: Reject duplicate player IDs.
+    {
+        auto invalidPlayers = players;
+        invalidPlayers[1].playerId = invalidPlayers[0].playerId;
+
+        bool exceptionThrown = false;
+
+        try {
+            Game invalidGame(invalidPlayers);
+        }
+        catch (const std::invalid_argument&) {
+            exceptionThrown = true;
+        }
+
+        expect(
+            exceptionThrown,
+            "Reject duplicate player IDs"
+        );
+    }
+
+    // Test 26: Reject an invalid starting-player index.
+    {
+        bool exceptionThrown = false;
+
+        try {
+            Game invalidGame(players, Room::MAX_PLAYERS);
+        }
+        catch (const std::invalid_argument&) {
+            exceptionThrown = true;
+        }
+
+        expect(
+            exceptionThrown,
+            "Reject invalid starting-player index"
+        );
+    }
+
+    // Test 27: Reject an invalid starting-player index with supplied boards.
+    {
+        bool exceptionThrown = false;
+
+        try {
+            Game invalidGame(
+                players,
+                identicalBoards,
+                Room::MAX_PLAYERS
+            );
+        }
+        catch (const std::invalid_argument&) {
+            exceptionThrown = true;
+        }
+
+        expect(
+            exceptionThrown,
+            "Reject invalid starting-player index with supplied boards"
         );
     }
 
