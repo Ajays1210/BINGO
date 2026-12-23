@@ -13,7 +13,7 @@ echo "Checking Git status..."
 git status
 
 echo
-read -p "Enter commit message: " message
+read -r -p "Enter commit message: " message
 
 if [ -z "$message" ]; then
     echo "Commit message cannot be empty."
@@ -39,7 +39,7 @@ git push origin v.2
 
 if [ $? -ne 0 ]; then
     echo "Push failed. Check your Git status."
-    pause
+    read -r -p "Press Enter to exit..."
     exit 1
 fi
 
