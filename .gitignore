@@ -1,5 +1,6 @@
 # CMake generated files
 build/
+cmake-build-*/
 
 # Compiled files
 *.o
