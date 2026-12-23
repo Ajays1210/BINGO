@@ -260,6 +260,42 @@ int main() {
             !resultFuture.get() || failedConnection->isOpen()) { std::cerr << "resolve test failed\n"; return 1; }
     }
 
+    // Exercise resolver endpoint iteration when localhost yields both IPv6
+    // and IPv4 endpoints. The listener is IPv4-only, so async_connect must
+    // safely move on from an incompatible first endpoint where necessary.
+    {
+        boost::asio::io_context localhostIo;
+        Tcp::acceptor localhostAcceptor(localhostIo,
+                                        Tcp::endpoint(Tcp::v4(), 0));
+        Tcp::socket acceptedPeer(localhostIo);
+        std::promise<boost::system::error_code> acceptPromise;
+        auto acceptFuture = acceptPromise.get_future();
+        localhostAcceptor.async_accept(acceptedPeer,
+            [&](const boost::system::error_code& error) {
+                acceptPromise.set_value(error);
+            });
+        auto localhostConnection =
+            std::make_shared<bingo::network::TcpConnection>(localhostIo);
+        std::promise<boost::system::error_code> connectPromise;
+        auto connectFuture = connectPromise.get_future();
+        localhostConnection->asyncConnect(
+            "localhost", localhostAcceptor.local_endpoint().port(),
+            [&](const boost::system::error_code& error) {
+                connectPromise.set_value(error);
+            });
+        localhostIo.run_for(3s);
+        if (connectFuture.wait_for(0s) != std::future_status::ready ||
+            acceptFuture.wait_for(0s) != std::future_status::ready ||
+            connectFuture.get() || acceptFuture.get() ||
+            !localhostConnection->isOpen()) {
+            std::cerr << "localhost mixed-family connect failed\n";
+            return 1;
+        }
+        localhostConnection->asyncClose();
+        localhostIo.restart();
+        localhostIo.run_for(1s);
+    }
+
     {
         boost::asio::io_context refuseIo;
         Tcp::acceptor unused(refuseIo, Tcp::endpoint(Tcp::v4(), 0));
@@ -316,7 +352,17 @@ int main() {
         auto syncConnectedClient =
             std::make_shared<bingo::network::TcpConnection>(syncConnectIo);
         std::thread acceptThread([&] { syncConnectIo.run(); });
-        syncConnectedClient->connect("127.0.0.1", syncAcceptor.local_endpoint().port());
+        try {
+            syncConnectedClient->connect(
+                "127.0.0.1", syncAcceptor.local_endpoint().port());
+        } catch (const boost::system::system_error& error) {
+            std::cerr << "synchronous IPv4 connect threw: " << error.what()
+                      << '\n';
+            syncConnectedClient->close();
+            syncConnectIo.stop();
+            acceptThread.join();
+            return 1;
+        }
         if (acceptFuture.wait_for(3s) != std::future_status::ready ||
             acceptFuture.get() || !syncConnectedClient->isOpen()) {
             std::cerr << "sync connect failed\n";
