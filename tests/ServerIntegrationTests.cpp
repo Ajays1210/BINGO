@@ -5,8 +5,10 @@
 
 #include <boost/asio.hpp>
 
+#include <chrono>
 #include <cstdint>
 #include <exception>
+#include <future>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -148,14 +150,21 @@ void runIntegrationTest() {
     require(port != 0, "Server did not receive a valid port");
 
     std::exception_ptr serverException;
+    std::promise<void> serverFinishedPromise;
+    auto serverFinished = serverFinishedPromise.get_future();
 
-    std::thread serverThread([&server, &serverException]() {
+    std::thread serverThread([
+        &server,
+        &serverException,
+        &serverFinishedPromise
+    ]() {
         try {
             server.run();
         }
         catch (...) {
             serverException = std::current_exception();
         }
+        serverFinishedPromise.set_value();
     });
 
     try {
@@ -352,10 +361,28 @@ void runIntegrationTest() {
             "Disconnect notification identifies the wrong player"
         );
 
-        playerTwo.close();
+        // Keep player two connected and connect another idle client. Both
+        // server handlers will be blocked waiting for their next request.
+        TcpConnection playerThree(clientIo);
+        playerThree.connect("127.0.0.1", port);
+        const std::uint64_t playerThreeId =
+            connectPlayer(playerThree, "IntegrationPlayer3", 3);
+        require(
+            playerThreeId != playerOneId &&
+                playerThreeId != playerTwoId,
+            "Server assigned a duplicate player ID"
+        );
 
-        // 8. Stop the server and wait for all client handlers.
+        // 8. Stop while accept is active and two handlers are blocked in
+        // receiveMessage. Repeated stop is supported and must be harmless.
         server.stop();
+        server.stop();
+
+        require(
+            serverFinished.wait_for(std::chrono::seconds(5)) ==
+                std::future_status::ready,
+            "Server shutdown did not complete promptly"
+        );
 
         if (serverThread.joinable()) {
             serverThread.join();
@@ -365,6 +392,30 @@ void runIntegrationTest() {
             std::rethrow_exception(serverException);
         }
 
+        bool playerTwoClosed = false;
+        try {
+            static_cast<void>(playerTwo.receiveMessage());
+        }
+        catch (const std::exception&) {
+            playerTwoClosed = true;
+        }
+        require(playerTwoClosed, "Server did not close player two's socket");
+
+        bool playerThreeClosed = false;
+        try {
+            static_cast<void>(playerThree.receiveMessage());
+        }
+        catch (const std::exception&) {
+            playerThreeClosed = true;
+        }
+        require(
+            playerThreeClosed,
+            "Server did not close player three's socket"
+        );
+
+        playerTwo.close();
+        playerThree.close();
+
         std::cout
             << "Server integration test passed:\n"
             << "  - Two client connections and handshakes\n"
@@ -372,7 +423,8 @@ void runIntegrationTest() {
             << "  - Player readiness and game start\n"
             << "  - Move acceptance and state broadcasting\n"
             << "  - Opponent disconnect notification\n"
-            << "  - Server shutdown\n";
+            << "  - Shutdown with two blocked client handlers\n"
+            << "  - Idempotent stop and prompt handler completion\n";
 
     }
     catch (...) {

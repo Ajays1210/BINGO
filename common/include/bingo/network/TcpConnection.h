@@ -12,6 +12,7 @@
 #include <deque>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -30,6 +31,9 @@ namespace bingo::network {
 
     private:
         TcpSocket socket;
+        // Serializes final close against shutdown while allowing shutdown to
+        // interrupt synchronous reads and writes.
+        std::mutex lifecycleMutex;
         std::mutex sendCloseMutex;
         using Strand = boost::asio::strand<boost::asio::any_io_executor>;
         Strand strand;
@@ -64,6 +68,10 @@ namespace bingo::network {
 
         // Thread-safe snapshot; true does not guarantee a later send succeeds.
         bool isOpen() const;
+        // Interrupt synchronous I/O without closing the socket. This may run
+        // concurrently with synchronous send/receive; the I/O owner closes it
+        // after its operation returns. Use asyncClose in asynchronous mode.
+        void shutdown();
         void close();
 
         // A connection permanently selects sync or async mode on first use.

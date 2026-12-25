@@ -8,6 +8,7 @@
 #include <iostream>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <thread>
 #include <utility>
@@ -30,6 +31,7 @@ TcpServer::TcpServer(
 }
 
 std::uint16_t TcpServer::getPort() const {
+    std::lock_guard<std::mutex> lock(acceptorMutex);
     return acceptor.local_endpoint().port();
 }
 
@@ -51,9 +53,15 @@ void TcpServer::stop() {
         std::cout << "\nShutting down BINGO Server...\n";
     }
 
-    // Stop accepting new connections.
+    // Stop accepting new connections. The accept loop holds the same mutex
+    // around its non-blocking accept call, so close never races with accept.
     boost::system::error_code error;
-    acceptor.close(error);
+    {
+        std::lock_guard<std::mutex> lock(acceptorMutex);
+        if (acceptor.is_open()) {
+            acceptor.close(error);
+        }
+    }
 
     if (error) {
         std::lock_guard<std::mutex> lock(outputMutex);
@@ -61,8 +69,8 @@ void TcpServer::stop() {
                   << error.message() << '\n';
     }
 
-    // Take snapshots while holding the registry locks.
-    // Never close sockets while holding these registry locks.
+    // Take snapshots while holding the registry locks. Never operate on
+    // sockets while holding these registry locks.
     std::vector<std::shared_ptr<ClientSession>> sessions;
     std::vector<std::shared_ptr<bingo::network::TcpConnection>>
         connections;
@@ -88,8 +96,9 @@ void TcpServer::stop() {
         }
     }
 
-    // Close registered player connections while holding their send mutex.
-    // This prevents shutdown from racing with sendToPlayer().
+    // Shutdown wakes active reads and interrupts synchronous writes. It does
+    // not close sockets; each client handler closes its socket after its read
+    // returns. TcpConnection serializes shutdown against that final close.
     std::unordered_set<
         std::shared_ptr<bingo::network::TcpConnection>
     > registeredConnections;
@@ -100,16 +109,14 @@ void TcpServer::stop() {
         }
 
         registeredConnections.insert(session->connection);
-
-        std::lock_guard<std::mutex> lock(session->sendMutex);
-        session->connection->close();
+        session->connection->shutdown();
     }
 
-    // Also close connections that have not completed the CONNECT handshake.
+    // Also wake connections that have not completed the CONNECT handshake.
     for (const auto& connection : connections) {
         if (registeredConnections.find(connection) ==
             registeredConnections.end()) {
-            connection->close();
+            connection->shutdown();
         }
     }
 
@@ -120,19 +127,29 @@ void TcpServer::stop() {
 }
 
 void TcpServer::run() {
-    std::cout << "BINGO Server is listening on port "
-              << acceptor.local_endpoint().port()
-              << '\n';
-
-    // Allow the accept loop to periodically check the shutdown flag.
+    std::uint16_t listeningPort = 0;
     boost::system::error_code error;
-    acceptor.non_blocking(true, error);
+    {
+        std::lock_guard<std::mutex> lock(acceptorMutex);
+
+        if (stopping.load() || !acceptor.is_open()) {
+            return;
+        }
+
+        listeningPort = acceptor.local_endpoint().port();
+
+        // A non-blocking accept lets stop() acquire acceptorMutex promptly.
+        acceptor.non_blocking(true, error);
+    }
 
     if (error) {
         throw std::runtime_error(
             "Failed to enable non-blocking accept: " + error.message()
         );
     }
+
+    std::cout << "BINGO Server is listening on port "
+              << listeningPort << '\n';
 
     while (!stopping.load()) {
         // Reap client threads whose handlers have finished.
@@ -161,12 +178,19 @@ void TcpServer::run() {
             }
         }
 
-        bingo::network::TcpConnection::TcpSocket socket(
-            acceptor.get_executor()
-        );
-
+        std::optional<bingo::network::TcpConnection::TcpSocket> socket;
         boost::system::error_code acceptError;
-        acceptor.accept(socket, acceptError);
+
+        {
+            std::lock_guard<std::mutex> lock(acceptorMutex);
+
+            if (stopping.load()) {
+                break;
+            }
+
+            socket.emplace(acceptor.get_executor());
+            acceptor.accept(*socket, acceptError);
+        }
 
         if (acceptError) {
             if (stopping.load()) {
@@ -188,7 +212,7 @@ void TcpServer::run() {
         }
 
         auto client = std::make_shared<bingo::network::TcpConnection>(
-            std::move(socket)
+            std::move(*socket)
         );
 
         // Register the connection before starting its handler.

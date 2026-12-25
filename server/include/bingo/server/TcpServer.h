@@ -42,6 +42,8 @@ namespace bingo::server {
     class TcpServer {
     private:
         boost::asio::ip::tcp::acceptor acceptor;
+        // Serializes acceptor operations with shutdown closure.
+        mutable std::mutex acceptorMutex;
 
         // Allocated with fetch_add so concurrent CONNECT handshakes get
         // distinct IDs without a registry lock.

@@ -286,6 +286,26 @@ bool TcpConnection::isOpen() const {
     return publishedState.load(std::memory_order_acquire) == State::Open;
 }
 
+void TcpConnection::shutdown() {
+    Mode expected = Mode::Unselected;
+
+    if (!mode.compare_exchange_strong(expected, Mode::Synchronous) &&
+        expected == Mode::Asynchronous) {
+        throw std::logic_error("Use asyncClose in asynchronous mode");
+    }
+
+    std::lock_guard<std::mutex> lock(lifecycleMutex);
+
+    if (!socket.is_open()) {
+        publishedState.store(State::Closed, std::memory_order_release);
+        return;
+    }
+
+    boost::system::error_code ignored;
+    socket.shutdown(TcpSocket::shutdown_both, ignored);
+    publishedState.store(State::Closing, std::memory_order_release);
+}
+
 void TcpConnection::close() {
     Mode expected = Mode::Unselected;
 
@@ -294,7 +314,8 @@ void TcpConnection::close() {
         throw std::logic_error("Use asyncClose in asynchronous mode");
     }
 
-    std::lock_guard<std::mutex> lock(sendCloseMutex);
+    std::lock_guard<std::mutex> lifecycleLock(lifecycleMutex);
+    std::lock_guard<std::mutex> sendLock(sendCloseMutex);
 
     if (socket.is_open()) {
         boost::system::error_code error;
