@@ -91,8 +91,13 @@ target_link_libraries(bingo_server PRIVATE
 add_executable(bingo_client
         apps/client/main.cpp
         apps/client/ClientApplication.cpp
+        apps/client/ClientConnection.cpp
+        apps/client/ClientGameWorkflow.cpp
         apps/client/ClientInput.cpp
         apps/client/ClientRequests.cpp
+        apps/client/ClientRoomWorkflow.cpp
+        apps/client/ClientRematchWorkflow.cpp
+        apps/client/ClientShutdown.cpp
         apps/client/ClientReceiver.cpp
         apps/client/TerminalRendering.cpp
 )
