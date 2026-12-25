@@ -114,46 +114,6 @@ void TcpServer::stop() {
     }
 }
 
-bool TcpServer::sendToPlayer(
-    std::uint64_t playerId,
-    const bingo::protocol::Message& message
-) {
-    std::shared_ptr<ClientSession> session;
-
-    {
-        std::lock_guard<std::mutex> lock(playersMutex);
-
-        const auto it = clientSessions.find(playerId);
-
-        if (it == clientSessions.end()) {
-            return false;
-        }
-
-        session = it->second;
-    }
-
-    try {
-        std::lock_guard<std::mutex> lock(session->sendMutex);
-
-        // Do not send messages while the server is shutting down.
-        if (stopping.load()) {
-            return false;
-        }
-
-        session->connection->sendMessage(message);
-        return true;
-    }
-    catch (const std::exception& exception) {
-        std::lock_guard<std::mutex> lock(outputMutex);
-
-        std::cerr << "Failed to send message to Player "
-                  << playerId << ": "
-                  << exception.what() << '\n';
-
-        return false;
-    }
-}
-
 void TcpServer::run() {
     std::cout << "BINGO Server is listening on port "
               << acceptor.local_endpoint().port()

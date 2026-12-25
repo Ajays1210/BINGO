@@ -54,6 +54,7 @@ target_link_libraries(bingo_protocol PUBLIC
 add_library(bingo_network STATIC
         common/src/network/TcpConnection.cpp
         server/src/TcpServer.cpp
+        server/src/TcpServerMessaging.cpp
         server/src/Room.cpp
         server/src/RoomManager.cpp
         server/src/Game.cpp
