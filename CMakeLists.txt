@@ -90,7 +90,9 @@ target_link_libraries(bingo_server PRIVATE
 # Client application
 add_executable(bingo_client
         apps/client/main.cpp
+        apps/client/ClientApplication.cpp
         apps/client/ClientInput.cpp
+        apps/client/ClientRequests.cpp
         apps/client/ClientReceiver.cpp
         apps/client/TerminalRendering.cpp
 )
