@@ -39,21 +39,44 @@ The project supports both Linux and Windows through a shared codebase, with plat
 BINGO/
 ├── apps/
 │   ├── client/
+│   │   ├── main.cpp                    # Client entry point
+│   │   ├── ClientApplication.*         # Application coordination
+│   │   ├── ClientConnection.*          # Startup and CONNECT handshake
+│   │   ├── ClientRoomWorkflow.*        # Room menu and room operations
+│   │   ├── ClientGameWorkflow.*        # Gameplay and move handling
+│   │   ├── ClientRematchWorkflow.*     # Rematch flow
+│   │   ├── ClientShutdown.*            # Input, receiver and connection shutdown
+│   │   ├── ClientInput.*               # Keyboard/menu input
+│   │   ├── ClientRequests.*            # Request/response waits and sends
+│   │   ├── ClientReceiver.*            # Async receive and message processing
+│   │   ├── ClientSession.h             # Shared workflow/session state
+│   │   ├── ClientState.h               # Shared message queue state
+│   │   └── TerminalRendering.*         # Terminal and board rendering
 │   └── server/
+│       └── main.cpp                    # Server entry point
 ├── common/
-│   ├── include/
+│   ├── include/bingo/
+│   │   ├── network/TcpConnection.h
+│   │   └── protocol/                   # Message types, messages and frames
 │   └── src/
-│       ├── network/
-│       └── protocol/
-├── platform/
-│   ├── include/
-│   └── src/
-│       ├── linux/
-│       └── windows/
+│       ├── network/TcpConnection.cpp  # Sync/async TCP operations and shutdown
+│       └── protocol/                   # JSON message and frame implementation
 ├── server/
-│   ├── include/
+│   ├── include/bingo/server/           # TcpServer, Room, RoomManager and Game APIs
 │   └── src/
-├── tests/
+│       ├── TcpServer.cpp               # Listener and server lifecycle
+│       ├── TcpServerClient.cpp         # CONNECT handshake and request loop
+│       ├── TcpServerRequests.cpp       # Request dispatch
+│       ├── TcpServerRoomRequests.cpp   # Room creation, joining and ready
+│       ├── TcpServerGameRequests.cpp   # Moves and game broadcasts
+│       ├── TcpServerRematch.cpp        # Rematch coordination
+│       ├── TcpServerDisconnect.cpp     # Disconnect notification and cleanup
+│       ├── TcpServerMessaging.cpp      # Session-serialized sends
+│       ├── Game.cpp                    # Server-authoritative game rules
+│       ├── Room.cpp                    # Room state and rules
+│       └── RoomManager.cpp             # Room registry
+├── platform/                           # Linux and Windows terminal input
+├── tests/                              # Six CTest suites
 ├── CMakeLists.txt
 └── README.md
 ```
@@ -193,14 +216,9 @@ Players can request a rematch after a game ends.
 
 ## Architecture
 
-The project separates responsibilities into several components:
+The client entry point starts the application coordinator, which delegates connection setup, room, game, rematch, and shutdown workflows to focused modules. Input, request handling, asynchronous receiving, shared queue state, and terminal rendering have separate components.
 
-- **Client:** Handles player interaction and communicates with the server.
-- **Server:** Manages connections, rooms, player state and game sessions.
-- **Protocol:** Defines JSON messages and TCP frame serialization.
-- **Network:** Handles TCP communication using Boost.Asio.
-- **Platform:** Provides platform-specific terminal input implementations.
-- **Tests:** Validate protocol, framing, networking, room management, game logic and server integration.
+The server entry point starts `TcpServer`. The server keeps shared registries and lifecycle state, while dedicated implementation files handle client handshakes, request dispatch, room requests, game moves, rematches, disconnect cleanup, and session messaging. `RoomManager`, `Room`, and `Game` own room and game behavior. The common networking component provides synchronous and asynchronous TCP operations; protocol components define JSON messages and TCP framing. Platform-specific terminal input is selected by CMake.
 
 The server is authoritative: clients send requests, while the server validates moves and maintains the official game state.
 
@@ -234,7 +252,7 @@ The server integration test verifies:
 - Opponent disconnect notification.
 - Server shutdown.
 
-**Verification:** All six test suites passed on both Linux and Windows during development.
+The six suites are registered with CTest and can be run on either supported platform. Windows compatibility is maintained in the CMake platform selection and networking dependencies; run the same configure, build, and CTest commands in the Windows toolchain to verify a local build.
 
 ## Development Status
 

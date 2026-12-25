@@ -55,7 +55,12 @@ add_library(bingo_network STATIC
         common/src/network/TcpConnection.cpp
         server/src/TcpServer.cpp
         server/src/TcpServerClient.cpp
+        server/src/TcpServerDisconnect.cpp
         server/src/TcpServerMessaging.cpp
+        server/src/TcpServerRequests.cpp
+        server/src/TcpServerRoomRequests.cpp
+        server/src/TcpServerGameRequests.cpp
+        server/src/TcpServerRematch.cpp
         server/src/Room.cpp
         server/src/RoomManager.cpp
         server/src/Game.cpp
