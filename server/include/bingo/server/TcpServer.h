@@ -9,6 +9,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -41,9 +42,28 @@ namespace bingo::server {
 
     class TcpServer {
     private:
+        using ClientThreadLauncher =
+            std::function<std::thread(std::function<void()>)>;
+        using ShutdownHook = std::function<void()>;
+
+        enum class ShutdownState {
+            NotStarted,
+            InProgress,
+            Failed,
+            Complete
+        };
+
         boost::asio::ip::tcp::acceptor acceptor;
+        ClientThreadLauncher clientThreadLauncher;
+        ShutdownHook shutdownHook;
         // Serializes acceptor operations with shutdown closure.
         mutable std::mutex acceptorMutex;
+
+        // Serializes shutdown owners and records whether socket interruption
+        // completed. A recursive call by the current owner is a no-op; other
+        // callers wait for the owner and retry after a failed attempt.
+        std::recursive_mutex shutdownMutex;
+        ShutdownState shutdownState = ShutdownState::NotStarted;
 
         // Allocated with fetch_add so concurrent CONNECT handshakes get
         // distinct IDs without a registry lock.
@@ -156,10 +176,15 @@ namespace bingo::server {
             const std::shared_ptr<bingo::network::TcpConnection>& client
         );
 
+        bool forceShutdownNoThrow() noexcept;
+
     public:
         TcpServer(
             boost::asio::io_context& ioContext,
-            std::uint16_t port
+            std::uint16_t port,
+            std::function<std::thread(std::function<void()>)>
+                threadLauncher = {},
+            std::function<void()> shutdownAction = {}
         );
 
         std::uint16_t getPort() const;

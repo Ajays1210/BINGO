@@ -5,14 +5,18 @@
 
 #include <boost/asio.hpp>
 
+#include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <functional>
 #include <future>
 #include <iostream>
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <utility>
 
 namespace {
 
@@ -438,11 +442,326 @@ void runIntegrationTest() {
     }
 }
 
+void runThreadLaunchFailureTest() {
+    boost::asio::io_context serverIo;
+    std::atomic<std::size_t> launchCount{0};
+    constexpr const char* injectedError =
+        "injected client thread launch failure";
+
+    bingo::server::TcpServer server(
+        serverIo,
+        0,
+        [&launchCount, injectedError](std::function<void()> handler) {
+            if (launchCount.fetch_add(1) == 1) {
+                throw std::runtime_error(injectedError);
+            }
+
+            return std::thread(std::move(handler));
+        }
+    );
+
+    const std::uint16_t port = server.getPort();
+    std::exception_ptr serverException;
+    std::promise<void> serverFinishedPromise;
+    auto serverFinished = serverFinishedPromise.get_future();
+
+    std::thread serverThread([
+        &server,
+        &serverException,
+        &serverFinishedPromise
+    ]() {
+        try {
+            server.run();
+        }
+        catch (...) {
+            serverException = std::current_exception();
+        }
+        serverFinishedPromise.set_value();
+    });
+
+    try {
+        boost::asio::io_context clientIo;
+        TcpConnection firstClient(clientIo);
+        TcpConnection failingClient(clientIo);
+
+        firstClient.connect("127.0.0.1", port);
+        static_cast<void>(connectPlayer(firstClient, "ThreadLaunchFirst", 1));
+
+        // The first CONNECTED response proves that the first handler is
+        // active and subsequently waiting for another client request.
+        failingClient.connect("127.0.0.1", port);
+
+        require(
+            serverFinished.wait_for(std::chrono::seconds(5)) ==
+                std::future_status::ready,
+            "Server did not finish after the injected thread launch failure"
+        );
+
+        if (serverThread.joinable()) {
+            serverThread.join();
+        }
+
+        require(launchCount.load() == 2,
+                "The injected thread launcher was not called twice");
+        require(serverException != nullptr,
+                "Server did not propagate the injected launch exception");
+
+        bool originalExceptionPreserved = false;
+        try {
+            std::rethrow_exception(serverException);
+        }
+        catch (const std::runtime_error& exception) {
+            originalExceptionPreserved =
+                exception.what() == std::string(injectedError);
+        }
+        require(
+            originalExceptionPreserved,
+            "Server did not preserve the original launch exception"
+        );
+
+        bool firstClientInterrupted = false;
+        try {
+            static_cast<void>(firstClient.receiveMessage());
+        }
+        catch (const std::exception&) {
+            firstClientInterrupted = true;
+        }
+        require(
+            firstClientInterrupted,
+            "Existing client handler was not interrupted during cleanup"
+        );
+
+        firstClient.close();
+        failingClient.close();
+    }
+    catch (...) {
+        server.stop();
+
+        if (serverThread.joinable()) {
+            serverThread.join();
+        }
+
+        throw;
+    }
+
+    // Leaving this scope destroys TcpServer after run() has joined every
+    // handler. A joinable-thread destructor would terminate the test process.
+}
+
+void runConcurrentStopFailureTest() {
+    boost::asio::io_context serverIo;
+    std::atomic<std::size_t> launchCount{0};
+    std::atomic<bool> shutdownReleased{false};
+
+    std::promise<void> launchFailurePromise;
+    auto launchFailure = launchFailurePromise.get_future();
+    std::promise<void> shutdownStartedPromise;
+    auto shutdownStarted = shutdownStartedPromise.get_future();
+    std::promise<void> releaseShutdownPromise;
+    auto releaseShutdown = releaseShutdownPromise.get_future().share();
+
+    constexpr const char* launchError = "injected launch failure during stop";
+    constexpr const char* shutdownError = "injected shutdown failure";
+
+    std::exception_ptr ownerStopException;
+    std::promise<void> ownerStopFinishedPromise;
+    auto ownerStopFinished = ownerStopFinishedPromise.get_future();
+    std::thread ownerStopThread;
+    bingo::server::TcpServer* serverPointer = nullptr;
+
+    bingo::server::TcpServer server(
+        serverIo,
+        0,
+        [&launchCount,
+         &launchFailurePromise,
+         &shutdownStarted,
+         &ownerStopThread,
+         &ownerStopException,
+         &ownerStopFinishedPromise,
+         &serverPointer,
+         launchError](
+            std::function<void()> handler
+        ) {
+            if (launchCount.fetch_add(1) == 1) {
+                ownerStopThread = std::thread([
+                    &ownerStopException,
+                    &ownerStopFinishedPromise,
+                    &serverPointer
+                ]() {
+                    try {
+                        serverPointer->stop();
+                    }
+                    catch (...) {
+                        ownerStopException = std::current_exception();
+                    }
+                    ownerStopFinishedPromise.set_value();
+                });
+
+                shutdownStarted.wait();
+                launchFailurePromise.set_value();
+                throw std::runtime_error(launchError);
+            }
+
+            return std::thread(std::move(handler));
+        },
+        [&shutdownStartedPromise, releaseShutdown, shutdownError]() {
+            shutdownStartedPromise.set_value();
+            releaseShutdown.wait();
+            throw std::runtime_error(shutdownError);
+        }
+    );
+    serverPointer = &server;
+
+    std::exception_ptr serverException;
+    std::promise<void> serverFinishedPromise;
+    auto serverFinished = serverFinishedPromise.get_future();
+    std::thread serverThread([
+        &server,
+        &serverException,
+        &serverFinishedPromise
+    ]() {
+        try {
+            server.run();
+        }
+        catch (...) {
+            serverException = std::current_exception();
+        }
+        serverFinishedPromise.set_value();
+    });
+
+    std::exception_ptr waitingStopException;
+    std::promise<void> waitingStopFinishedPromise;
+    auto waitingStopFinished = waitingStopFinishedPromise.get_future();
+    std::thread waitingStopThread;
+
+    auto releaseShutdownHook = [&]() {
+        if (!shutdownReleased.exchange(true)) {
+            releaseShutdownPromise.set_value();
+        }
+    };
+
+    try {
+        boost::asio::io_context clientIo;
+        TcpConnection firstClient(clientIo);
+        TcpConnection launchFailureClient(clientIo);
+        firstClient.connect("127.0.0.1", server.getPort());
+        static_cast<void>(connectPlayer(firstClient, "ConcurrentStopFirst", 1));
+
+        launchFailureClient.connect("127.0.0.1", server.getPort());
+        require(
+            launchFailure.wait_for(std::chrono::seconds(5)) ==
+                std::future_status::ready,
+            "The client handler launch failure was not injected"
+        );
+
+        waitingStopThread = std::thread([&]() {
+            try {
+                server.stop();
+            }
+            catch (...) {
+                waitingStopException = std::current_exception();
+            }
+            waitingStopFinishedPromise.set_value();
+        });
+
+        require(
+            waitingStopFinished.wait_for(std::chrono::milliseconds(50)) ==
+                std::future_status::timeout,
+            "A concurrent stop caller returned before shutdown completed"
+        );
+
+        releaseShutdownHook();
+
+        require(
+            ownerStopFinished.wait_for(std::chrono::seconds(5)) ==
+                std::future_status::ready,
+            "The shutdown owner did not finish after fallback cleanup"
+        );
+        require(
+            waitingStopFinished.wait_for(std::chrono::seconds(5)) ==
+                std::future_status::ready,
+            "The concurrent stop caller did not finish after shutdown"
+        );
+        require(
+            serverFinished.wait_for(std::chrono::seconds(5)) ==
+                std::future_status::ready,
+            "run() did not finish after concurrent shutdown cleanup"
+        );
+
+        ownerStopThread.join();
+        waitingStopThread.join();
+        serverThread.join();
+
+        require(
+            waitingStopException == nullptr,
+            "The waiting stop caller failed after shutdown completed"
+        );
+
+        bool originalLaunchExceptionPreserved = false;
+        try {
+            std::rethrow_exception(serverException);
+        }
+        catch (const std::runtime_error& exception) {
+            originalLaunchExceptionPreserved =
+                exception.what() == std::string(launchError);
+        }
+        require(
+            originalLaunchExceptionPreserved,
+            "run() did not preserve its original launch exception"
+        );
+
+        bool shutdownFailureReported = false;
+        try {
+            std::rethrow_exception(ownerStopException);
+        }
+        catch (const std::runtime_error& exception) {
+            shutdownFailureReported =
+                exception.what() == std::string(shutdownError);
+        }
+        require(
+            shutdownFailureReported,
+            "The shutdown owner did not receive its injected exception"
+        );
+
+        bool firstClientInterrupted = false;
+        try {
+            static_cast<void>(firstClient.receiveMessage());
+        }
+        catch (const std::exception&) {
+            firstClientInterrupted = true;
+        }
+        require(
+            firstClientInterrupted,
+            "Fallback cleanup did not interrupt the active client"
+        );
+
+        server.stop();
+        firstClient.close();
+        launchFailureClient.close();
+    }
+    catch (...) {
+        releaseShutdownHook();
+        server.stop();
+        if (ownerStopThread.joinable()) {
+            ownerStopThread.join();
+        }
+        if (waitingStopThread.joinable()) {
+            waitingStopThread.join();
+        }
+        if (serverThread.joinable()) {
+            serverThread.join();
+        }
+        throw;
+    }
+}
+
 } // namespace
 
 int main() {
     try {
         runIntegrationTest();
+        runThreadLaunchFailureTest();
+        runConcurrentStopFailureTest();
         return 0;
     }
     catch (const std::exception& exception) {
