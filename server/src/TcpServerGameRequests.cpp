@@ -90,21 +90,33 @@ void TcpServer::handleMove(
                 > stateMessages;
 
                 {
-                    // Protect room membership and the Game object
-                    // while validating and applying the move.
-                    std::lock_guard<std::mutex> lock(
-                        roomMembershipMutex
-                    );
+                    // Wait for both GAME_START messages to be sent before
+                    // admitting a move. The condition wait releases this
+                    // mutex so startup and disconnect cleanup can proceed.
+                    std::unique_lock<std::mutex> lock(roomMembershipMutex);
 
-                    const auto membership =
-                        playerRooms.find(playerId);
+                    const auto membership = playerRooms.find(playerId);
 
                     if (membership != playerRooms.end()) {
                         roomId = membership->second;
 
+                        gameStartupCondition.wait(lock, [this, roomId]() {
+                            return gamesStarting.find(roomId) ==
+                                       gamesStarting.end() ||
+                                   stopping.load();
+                        });
+
+                        if (stopping.load()) {
+                            return;
+                        }
+
+                        const auto currentMembership =
+                            playerRooms.find(playerId);
                         const auto gameIt = games.find(roomId);
 
-                        if (gameIt != games.end()) {
+                        if (currentMembership != playerRooms.end() &&
+                            currentMembership->second == roomId &&
+                            gameIt != games.end()) {
                             gameFound = true;
 
                             moveResult = gameIt->second->makeMove(

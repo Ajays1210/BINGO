@@ -40,6 +40,13 @@ void TcpServer::stop() {
     }
 
     {
+        // Synchronize with the condition-variable predicate's mutex so a
+        // move handler cannot miss the shutdown wakeup.
+        std::lock_guard<std::mutex> lock(roomMembershipMutex);
+    }
+    gameStartupCondition.notify_all();
+
+    {
         std::lock_guard<std::mutex> lock(outputMutex);
         std::cout << "\nShutting down BINGO Server...\n";
     }

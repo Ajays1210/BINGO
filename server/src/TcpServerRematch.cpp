@@ -27,6 +27,7 @@ void TcpServer::handleRematch(
 
                 bool validRequest = false;
                 bool gameRestarted = false;
+                bool gameStarting = false;
 
                 std::uint64_t roomId = 0;
 
@@ -85,6 +86,8 @@ void TcpServer::handleRematch(
                                 );
 
                                 games[roomId] = newGame;
+                                gamesStarting.insert(roomId);
+                                gameStarting = true;
 
                                 // Clear the requests for this room.
                                 rematchRequests.erase(roomId);
@@ -222,6 +225,17 @@ void TcpServer::handleRematch(
                             "Failed to send rematch message"
                         );
                     }
+                }
+
+                if (gameStarting) {
+                    {
+                        std::lock_guard<std::mutex> lock(
+                            roomMembershipMutex
+                        );
+                        gamesStarting.erase(roomId);
+                    }
+
+                    gameStartupCondition.notify_all();
                 }
 
                 {

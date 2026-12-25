@@ -256,42 +256,22 @@ void runIntegrationTest() {
 
         playerTwo.sendMessage(readyTwo);
 
-        // Both clients may receive readiness notifications before
-        // their GAME_START message.
+        // Receive the first GAME_START and submit the opening move right
+        // away, before reading the second client's GAME_START. This forces
+        // the startup/first-move boundary that must preserve message order.
         const Message startOne = receiveGameStart(playerOne);
-        const Message startTwo = receiveGameStart(playerTwo);
-
         verifyGameStart(startOne, playerOneId);
-        verifyGameStart(startTwo, playerTwoId);
 
         const std::uint64_t currentPlayerId =
             startOne.payload.at("current_player_id")
                 .get<std::uint64_t>();
 
         require(
-            currentPlayerId ==
-                startTwo.payload.at("current_player_id")
-                    .get<std::uint64_t>(),
-            "Players received different starting turns"
+            currentPlayerId == playerOneId,
+            "Server did not preserve the initial room player's turn"
         );
 
-        require(
-            currentPlayerId == playerOneId ||
-            currentPlayerId == playerTwoId,
-            "Server selected an unknown starting player"
-        );
-
-        // 6. The player whose turn it is makes a valid move.
-        TcpConnection* currentPlayer =
-            currentPlayerId == playerOneId
-                ? &playerOne
-                : &playerTwo;
-
-        TcpConnection* otherPlayer =
-            currentPlayerId == playerOneId
-                ? &playerTwo
-                : &playerOne;
-
+        // 6. Make the first move before receiving player two's GAME_START.
         Message moveRequest =
             makeRequest(MessageType::MAKE_MOVE, 50);
 
@@ -299,10 +279,10 @@ void runIntegrationTest() {
             {"number", 1}
         };
 
-        currentPlayer->sendMessage(moveRequest);
+        playerOne.sendMessage(moveRequest);
 
         const Message moveResult = receiveExpected(
-            *currentPlayer,
+            playerOne,
             MessageType::MOVE_RESULT,
             "Move result"
         );
@@ -318,31 +298,42 @@ void runIntegrationTest() {
             "Server did not accept the valid move"
         );
 
-        const Message currentPlayerState = receiveExpected(
-            *currentPlayer,
+        const Message playerOneState = receiveExpected(
+            playerOne,
             MessageType::GAME_STATE,
-            "Current player's game state"
+            "Player one's game state"
         );
 
-        const Message otherPlayerState = receiveExpected(
-            *otherPlayer,
+        // If GAME_STATE overtook GAME_START, receiveGameStart rejects it.
+        const Message startTwo = receiveGameStart(playerTwo);
+        verifyGameStart(startTwo, playerTwoId);
+
+        require(
+            currentPlayerId ==
+                startTwo.payload.at("current_player_id")
+                    .get<std::uint64_t>(),
+            "Players received different starting turns"
+        );
+
+        const Message playerTwoState = receiveExpected(
+            playerTwo,
             MessageType::GAME_STATE,
-            "Other player's game state"
+            "Player two's game state"
         );
 
         require(
-            currentPlayerState.payload.at("number_history") ==
-                otherPlayerState.payload.at("number_history"),
+            playerOneState.payload.at("number_history") ==
+                playerTwoState.payload.at("number_history"),
             "Players received different number histories"
         );
 
         require(
-            currentPlayerState.payload.at("number_history").size() == 1,
+            playerOneState.payload.at("number_history").size() == 1,
             "Game state does not contain the accepted move"
         );
 
         require(
-            currentPlayerState.payload.at("called_number").get<int>() == 1,
+            playerOneState.payload.at("called_number").get<int>() == 1,
             "Game state contains the wrong called number"
         );
 

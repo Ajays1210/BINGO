@@ -69,6 +69,9 @@ if (playerId != 0) {
             // Remove the game associated with this room.
             erasedGameCount = games.erase(roomId);
 
+            // Wake any move handler waiting for GAME_START publication.
+            gamesStarting.erase(roomId);
+
             // Clear any pending rematch requests.
             erasedRematchCount = rematchRequests.erase(roomId);
 
@@ -76,6 +79,8 @@ if (playerId != 0) {
             roomDeleted = !roomManager.getRoom(roomId).has_value();
         }
     }
+
+    gameStartupCondition.notify_all();
 
     // Notify the remaining player only during normal operation.
     if (remainingPlayerId != 0 && !stopping.load()) {

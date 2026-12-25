@@ -6,6 +6,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <iostream>
@@ -14,6 +15,8 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace bingo::server {
 
@@ -182,108 +185,39 @@ void TcpServer::handlePlayerReady(
     bingo::protocol::Message result;
     result.requestId = request.requestId;
 
+    bool success = false;
+    bool gameStarting = false;
+    std::uint64_t roomId = 0;
+    std::uint64_t currentPlayerId = 0;
+    std::optional<Room> room;
+    std::array<Game::Board, Room::MAX_PLAYERS> boards{};
 
-                bool success = false;
-                std::uint64_t roomId = 0;
-                std::optional<Room> room;
-                std::shared_ptr<Game> game;
+    {
+        std::lock_guard<std::mutex> lock(roomMembershipMutex);
 
-                {
-                    std::lock_guard<std::mutex> lock(
-                        roomMembershipMutex
-                    );
+        const auto it = playerRooms.find(playerId);
 
-                    const auto it = playerRooms.find(playerId);
+        if (it != playerRooms.end()) {
+            roomId = it->second;
 
-                    if (it != playerRooms.end()) {
-                        roomId = it->second;
+            success = roomManager.setPlayerReady(roomId, playerId);
 
-                        success = roomManager.setPlayerReady(
-                            roomId,
-                            playerId
-                        );
+            if (success) {
+                room = roomManager.getRoom(roomId);
+            }
 
-                        if (success) {
-                            room = roomManager.getRoom(roomId);
-                        }
+            if (success && room.has_value()) {
+                // Create the game and snapshot both start messages while the
+                // game is protected by roomMembershipMutex.
+                if (room->areAllPlayersReady()) {
+                    auto game = std::make_shared<Game>(room->getPlayers());
+                    games[roomId] = game;
 
-                        // Create the game when both players are ready.
-                        if (success &&
-                            room.has_value() &&
-                            room->areAllPlayersReady()) {
+                    currentPlayerId = game->getCurrentPlayerId();
 
-                            game = std::make_shared<Game>(
-                                room->getPlayers()
-                            );
-
-                            games[roomId] = game;
-                        }
-                    }
-                }
-
-                if (!success || !room.has_value()) {
-                    result.type =
-                        bingo::protocol::MessageType::ERROR_MESSAGE;
-
-                    result.payload = {
-                        {"message",
-                         "Cannot mark ready: room missing, room not full, or already ready"}
-                    };
-
-                    if (!sendToPlayer(playerId, result)) {
-                        throw std::runtime_error(
-                            "Failed to send READY error response"
-                        );
-                    }
-
-                    return;
-                }
-
-                {
-                    std::lock_guard<std::mutex> lock(outputMutex);
-
-                    std::cout << "Player " << playerId
-                              << " is ready in Room "
-                              << roomId << ".\n";
-                }
-
-                // Notify both players that this player is ready.
-                for (const auto& roomPlayer : room->getPlayers()) {
-                    bingo::protocol::Message readyMessage;
-
-                    readyMessage.type =
-                        bingo::protocol::MessageType::PLAYER_READY;
-
-                    readyMessage.requestId =
-                        roomPlayer.playerId == playerId
-                            ? request.requestId
-                            : 0;
-
-                    readyMessage.payload = {
-                        {"room_id", roomId},
-                        {"player_id", playerId},
-                        {"player_name", playerName},
-                        {"ready", true}
-                    };
-
-                    sendToPlayer(roomPlayer.playerId, readyMessage);
-                }
-
-                // Start the game when both players are ready.
-                if (game) {
-                    nlohmann::json gamePlayers =
-                        nlohmann::json::array();
-
-                    for (const auto& player : room->getPlayers()) {
-                        gamePlayers.push_back({
-                            {"player_id", player.playerId},
-                            {"player_name", player.playerName}
-                        });
-                    }
-
-                    for (const auto& roomPlayer : room->getPlayers()) {
+                    for (std::size_t i = 0; i < Room::MAX_PLAYERS; ++i) {
                         const Game::Board* board =
-                            game->getBoard(roomPlayer.playerId);
+                            game->getBoard(room->getPlayers()[i].playerId);
 
                         if (board == nullptr) {
                             throw std::runtime_error(
@@ -291,45 +225,115 @@ void TcpServer::handlePlayerReady(
                             );
                         }
 
-                        bingo::protocol::Message startMessage;
-
-                        startMessage.type =
-                            bingo::protocol::MessageType::GAME_START;
-
-                        startMessage.requestId = 0;
-
-                        startMessage.payload = {
-                            {"room_id", roomId},
-                            {"player_id", roomPlayer.playerId},
-                            {"players", gamePlayers},
-                            {"board", *board},
-                            {"current_player_id",
-                             game->getCurrentPlayerId()}
-                        };
-
-                        if (!sendToPlayer(
-                            roomPlayer.playerId,
-                            startMessage
-                        )) {
-                            throw std::runtime_error(
-                                "Failed to send GAME_START to player"
-                            );
-                        }
+                        boards[i] = *board;
                     }
 
-                    {
-                        std::lock_guard<std::mutex> lock(outputMutex);
-
-                        std::cout << "Both players are ready. "
-                                  << "Game started in Room "
-                                  << roomId << ".\n";
-
-                        std::cout << "Game boards sent to both players.\n";
-                    }
+                    gamesStarting.insert(roomId);
+                    gameStarting = true;
                 }
+            }
+        }
+    }
 
-                return;
-            
+    if (!success || !room.has_value()) {
+        result.type = bingo::protocol::MessageType::ERROR_MESSAGE;
+        result.payload = {
+            {"message",
+             "Cannot mark ready: room missing, room not full, or already ready"}
+        };
+
+        if (!sendToPlayer(playerId, result)) {
+            throw std::runtime_error("Failed to send READY error response");
+        }
+
+        return;
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(outputMutex);
+        std::cout << "Player " << playerId
+                  << " is ready in Room " << roomId << ".\n";
+    }
+
+    const auto completeGameStartup = [this, roomId, gameStarting]() {
+        if (!gameStarting) {
+            return;
+        }
+
+        {
+            std::lock_guard<std::mutex> lock(roomMembershipMutex);
+            gamesStarting.erase(roomId);
+        }
+
+        gameStartupCondition.notify_all();
+    };
+
+    std::vector<std::pair<std::uint64_t, bingo::protocol::Message>>
+        readyMessages;
+
+    // Preserve the existing readiness notifications before GAME_START.
+    for (const auto& roomPlayer : room->getPlayers()) {
+        bingo::protocol::Message readyMessage;
+        readyMessage.type = bingo::protocol::MessageType::PLAYER_READY;
+        readyMessage.requestId =
+            roomPlayer.playerId == playerId ? request.requestId : 0;
+        readyMessage.payload = {
+            {"room_id", roomId},
+            {"player_id", playerId},
+            {"player_name", playerName},
+            {"ready", true}
+        };
+        readyMessages.emplace_back(
+            roomPlayer.playerId,
+            std::move(readyMessage)
+        );
+    }
+
+    for (const auto& [recipientId, readyMessage] : readyMessages) {
+        sendToPlayer(recipientId, readyMessage);
+    }
+
+    if (gameStarting) {
+        nlohmann::json gamePlayers = nlohmann::json::array();
+        for (const auto& roomPlayer : room->getPlayers()) {
+            gamePlayers.push_back({
+                {"player_id", roomPlayer.playerId},
+                {"player_name", roomPlayer.playerName}
+            });
+        }
+
+        for (std::size_t i = 0; i < Room::MAX_PLAYERS; ++i) {
+            const auto& roomPlayer = room->getPlayers()[i];
+            bingo::protocol::Message startMessage;
+            startMessage.type =
+                bingo::protocol::MessageType::GAME_START;
+            startMessage.requestId = 0;
+            startMessage.payload = {
+                {"room_id", roomId},
+                {"player_id", roomPlayer.playerId},
+                {"players", gamePlayers},
+                {"board", boards[i]},
+                {"current_player_id", currentPlayerId}
+            };
+
+            if (!sendToPlayer(roomPlayer.playerId, startMessage)) {
+                // Keep moves blocked. handleClient's disconnect cleanup
+                // removes the room marker and wakes any waiting handlers.
+                throw std::runtime_error(
+                    "Failed to send GAME_START to player"
+                );
+            }
+        }
+    }
+
+    completeGameStartup();
+
+    if (gameStarting) {
+        std::lock_guard<std::mutex> lock(outputMutex);
+        std::cout << "Both players are ready. "
+                  << "Game started in Room " << roomId << ".\n";
+        std::cout << "Game boards sent to both players.\n";
+    }
 }
 
 } // namespace bingo::server
