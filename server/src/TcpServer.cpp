@@ -1,12 +1,19 @@
 
 #include "bingo/server/TcpServer.h"
 
+#include "bingo/network/TcpConnection.h"
+#include "bingo/protocol/Message.h"
+#include "bingo/server/Game.h"
+
 #include <chrono>
+#include <cstdint>
 #include <iostream>
 #include <limits>
 #include <optional>
 #include <stdexcept>
+#include <thread>
 #include <utility>
+#include <unordered_set>
 #include <vector>
 
 namespace bingo::server {

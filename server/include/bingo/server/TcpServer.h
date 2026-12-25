@@ -2,8 +2,6 @@
 #ifndef BINGO_TCP_SERVER_H
 #define BINGO_TCP_SERVER_H
 
-#include "bingo/network/TcpConnection.h"
-#include "bingo/server/Game.h"
 #include "bingo/server/RoomManager.h"
 
 #include <boost/asio.hpp>
@@ -20,8 +18,23 @@
 
 namespace bingo::server {
 
+    class Game;
+
+}
+
+namespace bingo::network {
+    class TcpConnection;
+}
+
+namespace bingo::protocol {
+    struct Message;
+}
+
+namespace bingo::server {
+
     struct ClientSession {
         std::shared_ptr<bingo::network::TcpConnection> connection;
+        // Serializes sendMessage and registered-session close operations.
         std::mutex sendMutex;
     };
 
@@ -29,7 +42,11 @@ namespace bingo::server {
     private:
         boost::asio::ip::tcp::acceptor acceptor;
 
+        // Allocated with fetch_add so concurrent CONNECT handshakes get
+        // distinct IDs without a registry lock.
         std::atomic<std::uint64_t> nextPlayerId{1};
+
+        // Set before acceptor closure; send and registration paths consult it.
         std::atomic<bool> stopping{false};
 
         struct ClientThread {
@@ -37,16 +54,28 @@ namespace bingo::server {
             std::shared_ptr<std::atomic<bool>> finished;
         };
 
+        // Protects only the clientThreads container. Never join a thread while
+        // holding this mutex; handlers may need server state during cleanup.
         std::mutex clientThreadsMutex;
         std::vector<ClientThread> clientThreads;
 
+        // Tracks accepted sockets from accept through final handler cleanup.
+        // Snapshot this set under lock and close connections after unlocking.
         std::mutex activeConnectionsMutex;
         std::unordered_set<
             std::shared_ptr<bingo::network::TcpConnection>
         > activeConnections;
 
+        // players and clientSessions are protected together. Release this
+        // mutex before acquiring a session's sendMutex.
         std::mutex playersMutex;
+
+        // Protects playerRooms, games, and rematchRequests as one state group.
+        // While held, RoomManager methods may acquire RoomManager::roomsMutex;
+        // preserve this roomMembershipMutex -> roomsMutex order.
         std::mutex roomMembershipMutex;
+
+        // Protects console output only; do not nest it with registry locks.
         std::mutex outputMutex;
 
         std::unordered_map<std::uint64_t, std::string> players;
@@ -76,6 +105,47 @@ namespace bingo::server {
 
         void handleClient(
             std::shared_ptr<bingo::network::TcpConnection> client
+        );
+
+        void processClientRequest(
+            std::uint64_t playerId,
+            const std::string& playerName,
+            const bingo::protocol::Message& request
+        );
+
+        void handleCreateRoom(
+            std::uint64_t playerId,
+            const std::string& playerName,
+            const bingo::protocol::Message& request
+        );
+
+        void handleJoinRoom(
+            std::uint64_t playerId,
+            const std::string& playerName,
+            const bingo::protocol::Message& request
+        );
+
+        void handlePlayerReady(
+            std::uint64_t playerId,
+            const std::string& playerName,
+            const bingo::protocol::Message& request
+        );
+
+        void handleRematch(
+            std::uint64_t playerId,
+            const std::string& playerName,
+            const bingo::protocol::Message& request
+        );
+
+        void handleMove(
+            std::uint64_t playerId,
+            const bingo::protocol::Message& request
+        );
+
+        void cleanupClient(
+            std::uint64_t playerId,
+            const std::string& playerName,
+            const std::shared_ptr<bingo::network::TcpConnection>& client
         );
 
     public:

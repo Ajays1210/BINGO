@@ -19,6 +19,9 @@ namespace bingo::server {
 
         std::unordered_map<std::uint64_t, std::unique_ptr<Room>> rooms;
 
+        // Protects rooms and nextRoomId. TcpServer may hold its
+        // roomMembershipMutex while calling this class; RoomManager never
+        // calls back into TcpServer, so the lock order is one-way.
         mutable std::mutex roomsMutex;
 
     public:
