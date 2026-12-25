@@ -1,0 +1,29 @@
+#ifndef BINGO_CLIENT_STATE_H
+#define BINGO_CLIENT_STATE_H
+
+#include "bingo/protocol/Message.h"
+
+#include <condition_variable>
+#include <cstdint>
+#include <deque>
+#include <mutex>
+#include <string>
+
+struct ClientMessageQueue {
+    std::deque<bingo::protocol::Message> messages;
+    std::mutex mutex;
+    std::condition_variable condition;
+    bool gameStarted = false;
+    bool gameOver = false;
+    bool gameOverMessageReceived = false;
+    bool opponentDisconnected = false;
+    bool stopped = false;
+    bool movePending = false;
+    bool inputAvailable = false;
+    std::string inputValue;
+    std::string inputError;
+    std::uint64_t currentPlayerId = 0;
+    std::uint64_t stateVersion = 0;
+};
+
+#endif
