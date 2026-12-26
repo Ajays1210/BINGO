@@ -97,6 +97,16 @@ std::vector<InvalidHandshakeCase> makeInvalidCases() {
         std::move(oversizedName)
     });
 
+    Message controlName = makeMessage(MessageType::CONNECT, 7);
+    controlName.payload = {
+        {"player_name", "\x1b[2Jevil"}
+    };
+
+    cases.push_back({
+        "Player name with control characters",
+        std::move(controlName)
+    });
+
     // Case 6: CONNECT must use a non-zero request ID.
     Message zeroRequestId = makeMessage(MessageType::CONNECT, 0);
 

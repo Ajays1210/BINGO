@@ -5,6 +5,42 @@
 
 namespace bingo::protocol {
 
+namespace {
+
+// Copying or serializing a JSON value recurses once per nesting level, so a
+// small but deeply nested message could otherwise overflow the stack.
+constexpr std::size_t MAX_NESTING_DEPTH = 32;
+
+bool exceedsNestingDepth(const std::string& data) {
+    std::size_t depth = 0;
+    bool inString = false;
+    bool escaped = false;
+
+    for (const char character : data) {
+        if (inString) {
+            if (escaped) {
+                escaped = false;
+            } else if (character == '\\') {
+                escaped = true;
+            } else if (character == '"') {
+                inString = false;
+            }
+        } else if (character == '"') {
+            inString = true;
+        } else if (character == '{' || character == '[') {
+            if (++depth > MAX_NESTING_DEPTH) {
+                return true;
+            }
+        } else if ((character == '}' || character == ']') && depth > 0) {
+            --depth;
+        }
+    }
+
+    return false;
+}
+
+} // namespace
+
 std::string_view toString(MessageType type) {
     switch (type) {
         case MessageType::CONNECT: return "CONNECT";
@@ -160,6 +196,11 @@ std::optional<Message> Message::deserialize(
     std::string& error
 ) {
     error.clear();
+
+    if (exceedsNestingDepth(data)) {
+        error = "Message is nested too deeply";
+        return std::nullopt;
+    }
 
     try {
         const auto json = nlohmann::json::parse(data);

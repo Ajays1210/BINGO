@@ -53,6 +53,16 @@ void TcpServer::handleClient(
             throw std::runtime_error("Player name exceeds maximum length");
         }
 
+        // Names are printed on the server's and the opponent's terminals, so
+        // accept printable ASCII only (what the client lets a user type).
+        for (const char character : playerName) {
+            if (character < ' ' || character > '~') {
+                throw std::runtime_error(
+                    "Player name contains unsupported characters"
+                );
+            }
+        }
+
         playerId = nextPlayerId.fetch_add(1);
 
         auto session = std::make_shared<ClientSession>();

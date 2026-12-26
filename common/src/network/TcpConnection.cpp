@@ -13,7 +13,7 @@
 #ifdef _WIN32
 #include <winsock2.h>
 #else
-#include <sys/select.h>
+#include <poll.h>
 #endif
 
 namespace bingo::network {
@@ -307,6 +307,7 @@ bingo::protocol::Message TcpConnection::receiveMessage(
                 }
             }
 
+#ifdef _WIN32
             const auto waitMicroseconds =
                 std::chrono::duration_cast<
                     std::chrono::microseconds
@@ -324,7 +325,6 @@ bingo::protocol::Message TcpConnection::receiveMessage(
             FD_ZERO(&readSet);
             FD_SET(socket.native_handle(), &readSet);
 
-#ifdef _WIN32
             const int result = ::select(
                 0,
                 &readSet,
@@ -345,12 +345,16 @@ bingo::protocol::Message TcpConnection::receiveMessage(
                         boost::system::system_category()));
             }
 #else
-            const int result = ::select(
-                socket.native_handle() + 1,
-                &readSet,
-                nullptr,
-                nullptr,
-                &selectTimeout);
+            // poll() rather than select(): FD_SET cannot represent
+            // descriptors at or above FD_SETSIZE (usually 1024).
+            pollfd descriptor{};
+            descriptor.fd = socket.native_handle();
+            descriptor.events = POLLIN;
+
+            const int result = ::poll(
+                &descriptor,
+                1,
+                static_cast<int>(waitDuration.count()));
 
             if (result < 0) {
                 if (errno == EINTR) {

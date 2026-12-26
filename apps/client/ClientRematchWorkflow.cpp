@@ -22,65 +22,62 @@ RematchWorkflowResult runRematchWorkflow(ClientSession& session) {
             std::cout << "2. Exit\n";
             std::cout << "===================================\n";
 
-            auto choiceInput = readMenuInput(
-    messageQueue,
-    "Enter your choice: "
-);
-
-            if (!choiceInput.has_value()) {
-                bool opponentLeftDuringRematchMenu = false;
-
-                {
-                    std::lock_guard<std::mutex> lock(messageQueue.mutex);
-
-                    if (messageQueue.opponentDisconnected) {
-                        messageQueue.opponentDisconnected = false;
-                        messageQueue.gameStarted = false;
-                        messageQueue.gameOver = false;
-                        messageQueue.gameOverMessageReceived = false;
-                        opponentLeftDuringRematchMenu = true;
-                    }
-                }
-
-                if (opponentLeftDuringRematchMenu) {
-                    inRoom = false;
-                    currentRoomId = 0;
-                    std::cout
-                        << "\nOpponent left. Returning to the room menu.\n";
-                    return RematchWorkflowResult::ReturnToRoom;
-                }
-
-                running = false;
-                return RematchWorkflowResult::Exit;
-            }
-
             int choice = 0;
 
-            const char* choiceBegin = choiceInput->data();
-            const char* choiceEnd = choiceBegin + choiceInput->size();
+            // Ask again after a typo instead of dropping the connection.
+            while (true) {
+                auto choiceInput = readMenuInput(
+                    messageQueue,
+                    "Enter your choice: "
+                );
 
-            const auto choiceConversion = std::from_chars(
-                choiceBegin,
-                choiceEnd,
-                choice
-            );
+                if (!choiceInput.has_value()) {
+                    bool opponentLeftDuringRematchMenu = false;
 
-            if (choiceInput->empty() ||
-                choiceConversion.ec != std::errc{} ||
-                choiceConversion.ptr != choiceEnd) {
+                    {
+                        std::lock_guard<std::mutex> lock(messageQueue.mutex);
 
-                std::cout << "\nInvalid input. Disconnecting.\n";
-                running = false;
-                return RematchWorkflowResult::Exit;
+                        if (messageQueue.opponentDisconnected) {
+                            messageQueue.opponentDisconnected = false;
+                            messageQueue.gameStarted = false;
+                            messageQueue.gameOver = false;
+                            messageQueue.gameOverMessageReceived = false;
+                            opponentLeftDuringRematchMenu = true;
+                        }
+                    }
+
+                    if (opponentLeftDuringRematchMenu) {
+                        inRoom = false;
+                        currentRoomId = 0;
+                        std::cout
+                            << "\nOpponent left. Returning to the room menu.\n";
+                        return RematchWorkflowResult::ReturnToRoom;
+                    }
+
+                    running = false;
+                    return RematchWorkflowResult::Exit;
+                }
+
+                const char* choiceBegin = choiceInput->data();
+                const char* choiceEnd = choiceBegin + choiceInput->size();
+
+                const auto choiceConversion = std::from_chars(
+                    choiceBegin,
+                    choiceEnd,
+                    choice
+                );
+
+                if (!choiceInput->empty() &&
+                    choiceConversion.ec == std::errc{} &&
+                    choiceConversion.ptr == choiceEnd &&
+                    (choice == 1 || choice == 2)) {
+                    break;
+                }
+
+                std::cout << "\nInvalid choice. Enter 1 or 2.\n";
             }
 
             if (choice == 2) {
-                running = false;
-                return RematchWorkflowResult::Exit;
-            }
-
-            if (choice != 1) {
-                std::cout << "\nInvalid menu choice. Disconnecting.\n";
                 running = false;
                 return RematchWorkflowResult::Exit;
             }

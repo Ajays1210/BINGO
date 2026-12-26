@@ -259,6 +259,27 @@ bool testNullPayload() {
            error == "Missing or invalid message payload";
 }
 
+bool testDeeplyNestedPayload() {
+    constexpr std::size_t depth = 400000;
+    const std::string data =
+        R"({"version":1,"type":"CONNECT","request_id":1,"payload":{"a":)" +
+        std::string(depth, '[') + std::string(depth, ']') + "}}";
+
+    std::string error;
+    return !Message::deserialize(data, error).has_value() &&
+           error == "Message is nested too deeply";
+}
+
+bool testBracketsInsideStrings() {
+    Message message;
+    message.type = MessageType::CONNECT;
+    message.requestId = 1;
+    message.payload = {{"a", "\"" + std::string(100, '[')}};
+
+    std::string error;
+    return Message::deserialize(message.serialize(), error).has_value();
+}
+
 } // namespace
 
 int main() {
@@ -284,7 +305,9 @@ int main() {
         {"Negative request ID", testNegativeRequestId},
         {"Missing payload", testMissingPayload},
         {"Invalid payload", testInvalidPayload},
-        {"Null payload", testNullPayload}
+        {"Null payload", testNullPayload},
+        {"Deeply nested payload", testDeeplyNestedPayload},
+        {"Brackets inside strings", testBracketsInsideStrings}
     };
 
     int passed = 0;
