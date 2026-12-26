@@ -1,5 +1,7 @@
 #include "MultiplayerTestHelpers.h"
+#include <barrier>
 #include <iostream>
+#include <thread>
 using namespace multiplayer_test;
 
 static std::uint64_t setupGame(TcpConnection& a, TcpConnection& b,
@@ -42,14 +44,44 @@ int main() try {
                 (void)y;
             }
             require(done,"Could not finish game before pending rematch test");
-            p.sendMessage(request(MessageType::REMATCH,50));
-            receiveRequest(p,MessageType::REMATCH,50,"pending rematch response");
-            receiveRequest(p,MessageType::REMATCH,0,"pending rematch notification");
-            receiveRequest(q,MessageType::REMATCH,0,"pending rematch notification");
+            // Race the first rematch request against peer disconnect. Either
+            // request or cleanup may serialize first; both outcomes must end
+            // with one response and one disconnect notification.
+            std::barrier gate(3);
+            std::thread rematch([&]{ gate.arrive_and_wait(); p.sendMessage(request(MessageType::REMATCH,50)); });
+            std::thread disconnect([&]{ gate.arrive_and_wait(); q.close(); });
+            gate.arrive_and_wait(); rematch.join(); disconnect.join();
+            bool response=false, disconnected=false;
+            int waitingNotifications=0;
+            while(!response || !disconnected) {
+                const auto message=p.receiveMessage(std::chrono::seconds(3));
+                if(message.type==MessageType::REMATCH || message.type==MessageType::ERROR_MESSAGE) {
+                    if(message.requestId==50) {
+                        require(!response,"Duplicate rematch response"); response=true;
+                    } else {
+                        require(message.type==MessageType::REMATCH && message.requestId==0,
+                                "Unexpected rematch notification");
+                        require(++waitingNotifications<=1,
+                                "Duplicate waiting notification");
+                        // A waiting notice may precede the disconnect. The
+                        // request itself gets exactly one nonzero-ID response.
+                    }
+                } else if(message.type==MessageType::PLAYER_DISCONNECTED) {
+                    require(message.payload.at("player_id").get<std::uint64_t>()!=pid,
+                            "Wrong disconnect identity");
+                    require(!disconnected,"Duplicate disconnect notification");
+                    disconnected=true;
+                } else throw std::runtime_error("Unexpected message in rematch/disconnect race");
+            }
+            try { static_cast<void>(p.receiveMessage(std::chrono::milliseconds(100))); throw std::runtime_error("Stale rematch message after disconnect"); }
+            catch(const boost::system::system_error& error) { require(error.code()==boost::asio::error::timed_out,"Unexpected socket failure after disconnect"); }
+        } else {
+            q.close();
         }
-        q.close();
-        auto notice=receive(p,MessageType::PLAYER_DISCONNECTED,"game disconnect");
-        require(notice.payload.at("player_id").get<std::uint64_t>()!=pid,"Self reported disconnected");
+        if(!pendingRematch) {
+            auto notice=receive(p,MessageType::PLAYER_DISCONNECTED,"game disconnect");
+            require(notice.payload.at("player_id").get<std::uint64_t>()!=pid,"Self reported disconnected");
+        }
         p.close(); run.stop();
     }
     std::cout<<"Disconnect integration passed\n"; return 0;
