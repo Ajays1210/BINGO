@@ -21,6 +21,13 @@ void TcpServer::handleRematch(
     const std::string& playerName,
     const bingo::protocol::Message& request
 ) {
+    // Keep rematch state changes and their complete outgoing batch ordered.
+    // Cleanup takes this mutex before movePublicationMutex and room state.
+    std::lock_guard<std::mutex> publicationLock(rematchPublicationMutex);
+    // A terminal move may have committed gameOver but still be publishing its
+    // final GAME_STATE/GAME_OVER batch. Publish the rematch after that batch.
+    std::lock_guard<std::mutex> moveLock(movePublicationMutex);
+
     bingo::protocol::Message result;
     result.requestId = request.requestId;
 

@@ -1,6 +1,8 @@
 #include "MultiplayerTestHelpers.h"
+#include <barrier>
 #include <array>
 #include <iostream>
+#include <thread>
 using namespace multiplayer_test;
 int main() try {
     RunningServer s; boost::asio::io_context io; TcpConnection a(io),b(io);
@@ -28,12 +30,30 @@ int main() try {
         (void)y;
     }
     require(ended,"Initial game did not finish");
-    a.sendMessage(request(MessageType::REMATCH,500));
-    require(receiveRequest(a,MessageType::REMATCH,500,"waiting").payload.at("status")=="waiting","First request not waiting");
-    receiveRequest(a,MessageType::REMATCH,0,"notify a"); receiveRequest(b,MessageType::REMATCH,0,"notify b");
-    b.sendMessage(request(MessageType::REMATCH,501));
-    require(receiveRequest(b,MessageType::REMATCH,501,"started").payload.at("status")=="started","Rematch did not start");
-    auto newA=receive(a,MessageType::GAME_START,"rematch a"); auto newB=receive(b,MessageType::GAME_START,"rematch b");
+    std::barrier gate(3);
+    std::thread requestA([&]{ gate.arrive_and_wait(); a.sendMessage(request(MessageType::REMATCH,500)); });
+    std::thread requestB([&]{ gate.arrive_and_wait(); b.sendMessage(request(MessageType::REMATCH,501)); });
+    gate.arrive_and_wait(); requestA.join(); requestB.join();
+    Message newA,newB;
+    for (auto* client : {&a,&b}) {
+        int rematchMessages=0; bool started=false;
+        while(!started) {
+            const auto message=client->receiveMessage(std::chrono::seconds(3));
+            if(message.type==MessageType::REMATCH) {
+                ++rematchMessages;
+                require(message.requestId==0 ||
+                        (client==&a ? message.requestId==500 : message.requestId==501),
+                        "Concurrent rematch response has wrong request ID");
+                const auto status=message.payload.value("status",std::string{});
+                require(status=="waiting"||status=="started","Invalid rematch status");
+            } else if(message.type==MessageType::GAME_START) {
+                started=true;
+                if(client==&a) newA=message; else newB=message;
+            }
+            else throw std::runtime_error("Unexpected concurrent rematch message");
+        }
+        require(rematchMessages==2,"Missing or duplicate rematch notification/response");
+    }
     require(newA.payload.at("current_player_id")!=startA.payload.at("current_player_id"),"Starting player did not rotate");
     require(newA.payload.at("board").size()==5&&newB.payload.at("board").size()==5,"Rematch boards invalid");
     a.close(); b.close(); s.stop(); std::cout<<"Rematch integration passed\n"; return 0;

@@ -24,6 +24,8 @@ if (playerId != 0) {
     // that publication sequence before removing room state, then retain the
     // ordering lock through PLAYER_DISCONNECTED so no stale GAME_STATE can
     // appear after the terminal room notification.
+    // Lock order shared with the request handlers is rematch -> move -> room.
+    std::unique_lock<std::mutex> rematchPublicationLock(rematchPublicationMutex);
     std::unique_lock<std::mutex> movePublicationLock(movePublicationMutex);
 
     std::uint64_t roomId = 0;
@@ -110,6 +112,7 @@ if (playerId != 0) {
     }
 
     movePublicationLock.unlock();
+    rematchPublicationLock.unlock();
 
     // Print room and game cleanup results.
     {
