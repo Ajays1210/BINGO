@@ -3,9 +3,16 @@
 #include "bingo/protocol/Frame.h"
 
 #include <array>
+#include <cerrno>
 #include <new>
 #include <stdexcept>
 #include <utility>
+
+#ifdef _WIN32
+#include <winsock2.h>
+#else
+#include <sys/select.h>
+#endif
 
 namespace bingo::network {
 namespace {
@@ -237,6 +244,7 @@ void TcpConnection::sendMessage(
     boost::asio::write(socket, boost::asio::buffer(frame));
 }
 
+
 bingo::protocol::Message TcpConnection::receiveMessage() {
     Mode expected = Mode::Unselected;
 
@@ -246,9 +254,89 @@ bingo::protocol::Message TcpConnection::receiveMessage() {
             "Cannot use synchronous receive in asynchronous mode");
     }
 
-    std::array<std::uint8_t, 4> header{};
+    // Read only when the socket is reported as readable. The short select
+    // timeout lets shutdown() interrupt this loop even on Windows, where
+    // socket.shutdown() may not release an already-blocked synchronous read.
+    const auto readExact = [this](void* destination, std::size_t length) {
+        auto* output = static_cast<std::uint8_t*>(destination);
+        std::size_t received = 0;
 
-    boost::asio::read(socket, boost::asio::buffer(header));
+        while (received < length) {
+            if (publishedState.load(std::memory_order_acquire) != State::Open) {
+                throw boost::system::system_error(
+                    boost::asio::error::operation_aborted);
+            }
+
+            fd_set readSet;
+            FD_ZERO(&readSet);
+            FD_SET(socket.native_handle(), &readSet);
+
+            timeval timeout{};
+            timeout.tv_sec = 0;
+            timeout.tv_usec = 50'000;
+
+#ifdef _WIN32
+            const int result = ::select(
+                0, &readSet, nullptr, nullptr, &timeout);
+
+            if (result == SOCKET_ERROR) {
+                const int error = WSAGetLastError();
+
+                if (error == WSAEINTR) {
+                    continue;
+                }
+
+                throw boost::system::system_error(
+                    boost::system::error_code(
+                        error, boost::system::system_category()));
+            }
+#else
+            const int result = ::select(
+                socket.native_handle() + 1,
+                &readSet, nullptr, nullptr, &timeout);
+
+            if (result < 0) {
+                if (errno == EINTR) {
+                    continue;
+                }
+
+                throw boost::system::system_error(
+                    boost::system::error_code(
+                        errno, boost::system::generic_category()));
+            }
+#endif
+
+            // No data yet. Check shutdown again on the next iteration.
+            if (result == 0) {
+                continue;
+            }
+
+            if (publishedState.load(std::memory_order_acquire) != State::Open) {
+                throw boost::system::system_error(
+                    boost::asio::error::operation_aborted);
+            }
+
+            boost::system::error_code error;
+
+            const std::size_t bytesRead = socket.read_some(
+                boost::asio::buffer(output + received, length - received),
+                error);
+
+            if (error) {
+                throw boost::system::system_error(error);
+            }
+
+            if (bytesRead == 0) {
+                throw boost::system::system_error(
+                    boost::asio::error::eof);
+            }
+
+            received += bytesRead;
+        }
+    };
+
+    std::array<std::uint8_t, 4> header{};
+    readExact(header.data(), header.size());
 
     const std::uint32_t length =
         (static_cast<std::uint32_t>(header[0]) << 24) |
@@ -266,9 +354,7 @@ bingo::protocol::Message TcpConnection::receiveMessage() {
 
     std::string serializedMessage(length, '\0');
 
-    boost::asio::read(
-        socket,
-        boost::asio::buffer(serializedMessage));
+    readExact(serializedMessage.data(), serializedMessage.size());
 
     std::string error;
 
