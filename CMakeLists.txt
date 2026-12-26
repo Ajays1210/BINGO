@@ -166,6 +166,15 @@ target_link_libraries(bingo_game_tests PRIVATE
         bingo_network
 )
 
+# Randomized gameplay stress tests
+add_executable(bingo_randomized_game_tests
+        tests/RandomizedGameTests.cpp
+)
+
+target_link_libraries(bingo_randomized_game_tests PRIVATE
+        bingo_network
+)
+
 # TCP connection tests
 add_executable(bingo_tcp_connection_tests
         tests/TcpConnectionTests.cpp
@@ -243,6 +252,11 @@ add_test(
         COMMAND bingo_request_validation_tests
 )
 
+add_test(
+        NAME RandomizedGameTests
+        COMMAND bingo_randomized_game_tests
+)
+
 set_tests_properties(TcpConnectionTests PROPERTIES TIMEOUT 15)
 set_tests_properties(ServerIntegrationTests PROPERTIES TIMEOUT 30)
 set_tests_properties(HandshakeValidationTests PROPERTIES TIMEOUT 15)
@@ -261,3 +275,4 @@ set_project_options(bingo_tcp_connection_tests)
 set_project_options(bingo_server_integration_tests)
 set_project_options(bingo_handshake_validation_tests)
 set_project_options(bingo_request_validation_tests)
+set_project_options(bingo_randomized_game_tests)
