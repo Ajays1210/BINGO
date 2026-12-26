@@ -20,6 +20,12 @@ void TcpServer::cleanupClient(
 ) {
 // Step 4: Notify the remaining player and clean up the room.
 if (playerId != 0) {
+    // A move publishes its result after releasing roomMembershipMutex. Join
+    // that publication sequence before removing room state, then retain the
+    // ordering lock through PLAYER_DISCONNECTED so no stale GAME_STATE can
+    // appear after the terminal room notification.
+    std::unique_lock<std::mutex> movePublicationLock(movePublicationMutex);
+
     std::uint64_t roomId = 0;
     std::uint64_t remainingPlayerId = 0;
 
@@ -102,6 +108,8 @@ if (playerId != 0) {
                       << " about the disconnection.\n";
         }
     }
+
+    movePublicationLock.unlock();
 
     // Print room and game cleanup results.
     {
