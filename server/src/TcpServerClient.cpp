@@ -31,6 +31,12 @@ void TcpServer::handleClient(
             throw std::runtime_error("Expected CONNECT message");
         }
 
+        if (message.requestId == 0) {
+            throw std::runtime_error(
+                "CONNECT request ID cannot be zero"
+            );
+        }
+
         if (!message.payload.contains("player_name") ||
             !message.payload["player_name"].is_string()) {
             throw std::runtime_error("Invalid player name");

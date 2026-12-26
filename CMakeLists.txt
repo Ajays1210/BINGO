@@ -274,6 +274,7 @@ target_include_directories(bingo_client_notification_tests PRIVATE
 
 target_link_libraries(bingo_client_notification_tests PRIVATE
         bingo_protocol
+        Threads::Threads
 )
 
 # Register tests

@@ -124,6 +124,46 @@ int main() {
     }
     for (auto& sender : senders) sender.join();
 
+    // Serialization failure must still invoke the asynchronous send callback.
+    std::promise<boost::system::error_code> serializationFailurePromise;
+    auto serializationFailureFuture =
+        serializationFailurePromise.get_future();
+
+    bingo::protocol::Message invalidMessage;
+
+    invalidMessage.type =
+        static_cast<bingo::protocol::MessageType>(999);
+
+    connection->asyncSendMessage(
+        invalidMessage,
+        [&serializationFailurePromise](
+            const boost::system::error_code& error
+        ) {
+            serializationFailurePromise.set_value(error);
+        }
+    );
+
+    if (serializationFailureFuture.wait_for(1s) !=
+        std::future_status::ready) {
+
+        std::cerr
+            << "Serialization failure did not invoke send callback\n";
+
+        return 1;
+        }
+
+    const auto serializationError = serializationFailureFuture.get();
+
+    if (!serializationError) {
+        std::cerr
+            << "Invalid message unexpectedly serialized successfully\n";
+
+        return 1;
+    }
+
+    std::cout
+        << "Serialization failure callback test passed\n";
+
     std::set<std::uint64_t> receivedIds;
     boost::system::error_code readError;
     for (std::uint64_t i = 0; i < SEND_COUNT && !readError; ++i) {

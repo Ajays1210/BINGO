@@ -234,7 +234,9 @@ The server is authoritative: clients send requests, while the server validates m
 
 ## Testing
 
-The project includes **18 automated CTest suites** covering protocol handling, game rules, TCP networking, server integration, multiplayer workflows, concurrency and client notification handling.
+The project includes **20 automated CTest suites** covering protocol
+validation, TCP networking, server lifecycle, game logic, multiplayer
+workflows, concurrency, disconnect handling and client notifications.
 
 Run all tests after building:
 

@@ -33,10 +33,10 @@ Message makeRequest(MessageType type, std::uint64_t requestId) {
     return message;
 }
 
-void expectConnectionClosed(
-    TcpConnection& connection,
-    const std::string& description
-) {
+    void expectConnectionClosed(
+        TcpConnection& connection,
+        const std::string& description
+    ) {
     bool closed = false;
 
     try {
@@ -44,11 +44,24 @@ void expectConnectionClosed(
             connection.receiveMessage(std::chrono::seconds(3))
         );
     }
-    catch (const std::exception&) {
-        closed = true;
+    catch (const boost::system::system_error& exception) {
+        if (exception.code() == boost::asio::error::timed_out) {
+            throw std::runtime_error(
+                description +
+                " did not close: receive timed out"
+            );
+        }
+
+        closed =
+            exception.code() == boost::asio::error::eof ||
+            exception.code() == boost::asio::error::connection_reset ||
+            exception.code() == boost::asio::error::operation_aborted;
     }
 
-    require(closed, description + " was not closed by server shutdown");
+    require(
+        closed,
+        description + " was not closed by server shutdown"
+    );
 }
 
 void runShutdownDuringHandshakeTest() {

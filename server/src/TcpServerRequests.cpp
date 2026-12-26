@@ -13,6 +13,11 @@ void TcpServer::processClientRequest(
     const std::string& playerName,
     const bingo::protocol::Message& request
 ) {
+    if (request.requestId == 0) {
+        throw std::runtime_error(
+            "Client request ID cannot be zero"
+        );
+    }
     bingo::protocol::Message result;
     result.requestId = request.requestId;
 

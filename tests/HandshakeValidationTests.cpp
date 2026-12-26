@@ -97,6 +97,18 @@ std::vector<InvalidHandshakeCase> makeInvalidCases() {
         std::move(oversizedName)
     });
 
+    // Case 6: CONNECT must use a non-zero request ID.
+    Message zeroRequestId = makeMessage(MessageType::CONNECT, 0);
+
+    zeroRequestId.payload = {
+        {"player_name", "ZeroIdTester"}
+    };
+
+    cases.push_back({
+        "CONNECT with zero request ID",
+        std::move(zeroRequestId)
+    });
+
     return cases;
 }
 

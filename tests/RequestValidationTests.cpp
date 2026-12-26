@@ -200,6 +200,54 @@ void verifyInvalidRequest(
     );
 }
 
+    void verifyZeroRequestIdRejected(std::uint16_t port) {
+    boost::asio::io_context clientIo;
+    TcpConnection client(clientIo);
+
+    client.connect("127.0.0.1", port);
+
+    // First establish a valid connection.
+    connectPlayer(client);
+
+    // Then send a client request using the reserved zero ID.
+    Message request = makeRequest(
+        MessageType::CREATE_ROOM,
+        0
+    );
+
+    client.sendMessage(request);
+
+    bool connectionClosed = false;
+
+    try {
+        static_cast<void>(
+            client.receiveMessage(std::chrono::seconds(2))
+        );
+    }
+    catch (const boost::system::system_error& exception) {
+        if (exception.code() == boost::asio::error::timed_out) {
+            throw std::runtime_error(
+                "Zero-ID request was not rejected within two seconds"
+            );
+        }
+
+        connectionClosed =
+            exception.code() == boost::asio::error::eof ||
+            exception.code() == boost::asio::error::connection_reset ||
+            exception.code() == boost::asio::error::operation_aborted;
+    }
+
+    require(
+        connectionClosed,
+        "Server did not close the connection after a zero-ID request"
+    );
+
+    client.close();
+
+    std::cout
+        << "  PASS: Client request with zero request ID rejected\n";
+}
+
 void runRequestValidationTests() {
     boost::asio::io_context serverIo;
 
@@ -323,6 +371,9 @@ void runRequestValidationTests() {
         );
 
         client.close();
+
+        // Test a separate authenticated client using request ID zero.
+        verifyZeroRequestIdRejected(port);
 
         server.stop();
 

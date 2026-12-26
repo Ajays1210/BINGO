@@ -729,7 +729,15 @@ void TcpConnection::asyncSendMessage(
             bingo::protocol::Frame::encode(message.serialize()));
 
     } catch (...) {
-        invokeSafely(handler, currentExceptionError());
+        const auto error = currentExceptionError();
+
+        if (callback) {
+            invokeSafely(*callback, error);
+        }
+        else {
+            invokeSafely(handler, error);
+        }
+
         return;
     }
 
