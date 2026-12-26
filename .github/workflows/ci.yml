@@ -73,6 +73,39 @@ jobs:
       - name: Run all tests with sanitizers
         run: ctest --test-dir build-sanitizers --output-on-failure
 
+  linux-tsan:
+    name: Linux ThreadSanitizer
+    runs-on: ubuntu-latest
+
+    env:
+      TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            cmake \
+            libboost-dev \
+            nlohmann-json3-dev
+
+      - name: Configure with ThreadSanitizer
+        run: |
+          cmake -S . -B build-tsan \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_CXX_FLAGS="-fsanitize=thread -fno-omit-frame-pointer -fno-pie" \
+            -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=thread -no-pie"
+
+      - name: Build with ThreadSanitizer
+        run: cmake --build build-tsan --parallel 2
+
+      - name: Run all tests with ThreadSanitizer
+        run: ctest --test-dir build-tsan --output-on-failure
+
   windows:
     name: Windows Build and Tests
     runs-on: windows-latest
