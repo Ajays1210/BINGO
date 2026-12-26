@@ -39,6 +39,40 @@ jobs:
       - name: Run all tests
         run: ctest --test-dir build --output-on-failure
 
+  linux-sanitizers:
+    name: Linux Address and Undefined Behavior Sanitizers
+    runs-on: ubuntu-latest
+
+    env:
+      ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+      UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            cmake \
+            libboost-dev \
+            nlohmann-json3-dev
+
+      - name: Configure with sanitizers
+        run: |
+          cmake -S . -B build-sanitizers \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all" \
+            -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
+
+      - name: Build with sanitizers
+        run: cmake --build build-sanitizers --parallel 2
+
+      - name: Run all tests with sanitizers
+        run: ctest --test-dir build-sanitizers --output-on-failure
+
   windows:
     name: Windows Build and Tests
     runs-on: windows-latest

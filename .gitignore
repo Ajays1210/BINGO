@@ -19,3 +19,7 @@ cmake-build-*/
 # OS files
 .DS_Store
 Thumbs.db
+
+# Sanitizer build directories
+/build-sanitizers/
+/build-tsan/
