@@ -43,6 +43,7 @@ Message receiveFrame(Tcp::socket& socket) {
     auto message = Message::deserialize(body, error);
 
     require(message.has_value(), "Server sent malformed handshake message");
+
     return *message;
 }
 
@@ -53,7 +54,9 @@ void connectRawClient(Tcp::socket& socket, std::uint16_t port) {
     ));
 
     auto connect = request(MessageType::CONNECT, 1);
-    connect.payload = {{"player_name", "MalformedFrameClient"}};
+    connect.payload = {
+        {"player_name", "MalformedFrameClient"}
+    };
 
     sendFrame(socket, connect);
 
@@ -111,6 +114,7 @@ void verifyHealthyClientAfterFailure(
     RunningServer& server
 ) {
     TcpConnection healthy(io);
+
     healthy.connect("127.0.0.1", server.port());
 
     connectPlayer(healthy, "HealthyPlayer", 10);
@@ -119,12 +123,68 @@ void verifyHealthyClientAfterFailure(
 
     require(
         room != 0,
-        "Server did not accept a healthy client after malformed input"
+        "Server did not accept a healthy client after the disconnect"
     );
 
     healthy.close();
 }
 
+// Test 1: Client disconnects before sending CONNECT.
+void runDisconnectBeforeConnect() {
+    RunningServer server;
+    boost::asio::io_context io;
+    Tcp::socket earlyClient(io);
+
+    earlyClient.connect(Tcp::endpoint(
+        boost::asio::ip::address_v4::loopback(),
+        server.port()
+    ));
+
+    // The client closes without sending any protocol message.
+    boost::system::error_code ignored;
+    earlyClient.close(ignored);
+
+    verifyHealthyClientAfterFailure(io, server);
+
+    server.stop();
+}
+
+// Test 2: Client disconnects immediately after CONNECTED.
+void runDisconnectAfterConnected() {
+    RunningServer server;
+    boost::asio::io_context io;
+    Tcp::socket earlyClient(io);
+
+    earlyClient.connect(Tcp::endpoint(
+        boost::asio::ip::address_v4::loopback(),
+        server.port()
+    ));
+
+    auto connect = request(MessageType::CONNECT, 1);
+    connect.payload = {
+        {"player_name", "QuickExit"}
+    };
+
+    sendFrame(earlyClient, connect);
+
+    const auto connected = receiveFrame(earlyClient);
+
+    require(
+        connected.type == MessageType::CONNECTED &&
+        connected.requestId == 1,
+        "Server did not complete the CONNECT handshake"
+    );
+
+    // Close immediately after receiving CONNECTED.
+    boost::system::error_code ignored;
+    earlyClient.close(ignored);
+
+    verifyHealthyClientAfterFailure(io, server);
+
+    server.stop();
+}
+
+// Test 3 and 4: Client disconnects during a frame.
 void runPartialDisconnect(bool partialHeader) {
     RunningServer server;
     boost::asio::io_context io;
@@ -134,19 +194,30 @@ void runPartialDisconnect(bool partialHeader) {
 
     if (partialHeader) {
         const std::array<std::uint8_t, 2> bytes{0, 0};
-        boost::asio::write(broken, boost::asio::buffer(bytes));
+
+        boost::asio::write(
+            broken,
+            boost::asio::buffer(bytes)
+        );
     }
     else {
         Message create = request(MessageType::CREATE_ROOM, 2);
+
         const auto frame = bingo::protocol::Frame::encode(
             create.serialize()
         );
 
         const std::array<std::uint8_t, 4> header{
-            frame[0], frame[1], frame[2], frame[3]
+            frame[0],
+            frame[1],
+            frame[2],
+            frame[3]
         };
 
-        boost::asio::write(broken, boost::asio::buffer(header));
+        boost::asio::write(
+            broken,
+            boost::asio::buffer(header)
+        );
 
         const auto partialSize =
             std::max<std::size_t>(1, (frame.size() - 4) / 2);
@@ -158,13 +229,20 @@ void runPartialDisconnect(bool partialHeader) {
     }
 
     boost::system::error_code ignored;
-    broken.shutdown(Tcp::socket::shutdown_both, ignored);
+
+    broken.shutdown(
+        Tcp::socket::shutdown_both,
+        ignored
+    );
+
     broken.close(ignored);
 
     verifyHealthyClientAfterFailure(io, server);
+
     server.stop();
 }
 
+// Test 5: Invalid JSON sent over TCP.
 void runInvalidJsonFrame() {
     RunningServer server;
     boost::asio::io_context io;
@@ -172,12 +250,14 @@ void runInvalidJsonFrame() {
 
     connectRawClient(broken, server.port());
 
-    // Correct frame length, but invalid JSON in the payload.
     const auto frame = bingo::protocol::Frame::encode(
         "{ this is not valid JSON"
     );
 
-    boost::asio::write(broken, boost::asio::buffer(frame));
+    boost::asio::write(
+        broken,
+        boost::asio::buffer(frame)
+    );
 
     require(
         waitForServerClose(broken),
@@ -185,9 +265,11 @@ void runInvalidJsonFrame() {
     );
 
     verifyHealthyClientAfterFailure(io, server);
+
     server.stop();
 }
 
+// Test 6: Zero-length TCP frame.
 void runZeroLengthFrame() {
     RunningServer server;
     boost::asio::io_context io;
@@ -199,7 +281,10 @@ void runZeroLengthFrame() {
         0x00, 0x00, 0x00, 0x00
     };
 
-    boost::asio::write(broken, boost::asio::buffer(header));
+    boost::asio::write(
+        broken,
+        boost::asio::buffer(header)
+    );
 
     require(
         waitForServerClose(broken),
@@ -207,9 +292,11 @@ void runZeroLengthFrame() {
     );
 
     verifyHealthyClientAfterFailure(io, server);
+
     server.stop();
 }
 
+// Test 7: Oversized TCP frame.
 void runOversizedFrame() {
     RunningServer server;
     boost::asio::io_context io;
@@ -217,12 +304,15 @@ void runOversizedFrame() {
 
     connectRawClient(broken, server.port());
 
-    // 1 MiB + 1 byte, which exceeds MAX_FRAME_SIZE.
+    // 1 MiB + 1 byte, exceeding MAX_FRAME_SIZE.
     const std::array<std::uint8_t, 4> header{
         0x00, 0x10, 0x00, 0x01
     };
 
-    boost::asio::write(broken, boost::asio::buffer(header));
+    boost::asio::write(
+        broken,
+        boost::asio::buffer(header)
+    );
 
     require(
         waitForServerClose(broken),
@@ -230,12 +320,19 @@ void runOversizedFrame() {
     );
 
     verifyHealthyClientAfterFailure(io, server);
+
     server.stop();
 }
 
 } // namespace
 
 int main() try {
+    runDisconnectBeforeConnect();
+    std::cout << "[PASS] Disconnect before CONNECT\n";
+
+    runDisconnectAfterConnected();
+    std::cout << "[PASS] Disconnect after CONNECTED\n";
+
     runPartialDisconnect(true);
     std::cout << "[PASS] Partial header disconnect\n";
 
@@ -251,7 +348,9 @@ int main() try {
     runOversizedFrame();
     std::cout << "[PASS] Oversized frame over TCP\n";
 
-    std::cout << "\nAll malformed-frame TCP tests passed\n";
+    std::cout
+        << "\nAll connection lifecycle and malformed-frame tests passed\n";
+
     return 0;
 }
 catch (const std::exception& error) {
