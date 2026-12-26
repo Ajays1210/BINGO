@@ -144,6 +144,111 @@ void verifyGameStart(
     );
 }
 
+void runHandshakeTimeoutTest() {
+    boost::asio::io_context serverIo;
+
+    bingo::server::TcpServer server(serverIo, 0);
+    const std::uint16_t port = server.getPort();
+
+    require(port != 0, "Server did not receive a valid port");
+
+    std::exception_ptr serverException;
+    std::promise<void> serverFinishedPromise;
+    auto serverFinished = serverFinishedPromise.get_future();
+
+    std::thread serverThread([
+        &server,
+        &serverException,
+        &serverFinishedPromise
+    ]() {
+        try {
+            server.run();
+        }
+        catch (...) {
+            serverException = std::current_exception();
+        }
+
+        serverFinishedPromise.set_value();
+    });
+
+    try {
+        boost::asio::io_context clientIo;
+        TcpConnection idleClient(clientIo);
+
+        // Connect successfully, but deliberately do not send CONNECT.
+        idleClient.connect("127.0.0.1", port);
+
+        const auto startTime = std::chrono::steady_clock::now();
+        bool connectionClosed = false;
+
+        try {
+            // The client's timeout is longer than the server's
+            // five-second handshake timeout.
+            static_cast<void>(
+                idleClient.receiveMessage(std::chrono::seconds(8))
+            );
+        }
+        catch (const boost::system::system_error& exception) {
+            require(
+                exception.code() != boost::asio::error::timed_out,
+                "Client receive timed out before the server closed the idle connection"
+            );
+
+            connectionClosed = true;
+        }
+        catch (const std::exception&) {
+            // EOF or connection reset indicates that the server closed it.
+            connectionClosed = true;
+        }
+
+        const auto elapsed =
+            std::chrono::steady_clock::now() - startTime;
+
+        require(
+            connectionClosed,
+            "Server did not close the client that skipped the CONNECT handshake"
+        );
+
+        require(
+            elapsed < std::chrono::seconds(7),
+            "Server took too long to close the idle handshake connection"
+        );
+
+        idleClient.close();
+
+        server.stop();
+
+        require(
+            serverFinished.wait_for(std::chrono::seconds(5)) ==
+                std::future_status::ready,
+            "Server did not shut down after the handshake timeout test"
+        );
+
+        if (serverThread.joinable()) {
+            serverThread.join();
+        }
+
+        if (serverException) {
+            std::rethrow_exception(serverException);
+        }
+
+        std::cout
+            << "Handshake timeout test passed:\n"
+            << "  - Idle TCP connection was accepted\n"
+            << "  - No CONNECT message was sent\n"
+            << "  - Server closed the connection within the expected time\n";
+    }
+    catch (...) {
+        server.stop();
+
+        if (serverThread.joinable()) {
+            serverThread.join();
+        }
+
+        throw;
+    }
+}
+
 void runIntegrationTest() {
     boost::asio::io_context serverIo;
 
@@ -759,6 +864,7 @@ void runConcurrentStopFailureTest() {
 
 int main() {
     try {
+        runHandshakeTimeoutTest();
         runIntegrationTest();
         runThreadLaunchFailureTest();
         runConcurrentStopFailureTest();
