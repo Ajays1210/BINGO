@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.20)
 
 project(BINGO
         VERSION 2.0.0
-        DESCRIPTION "Cross-platform LAN and online multiplayer BINGO"
+        DESCRIPTION "Cross-platform LAN multiplayer BINGO"
         LANGUAGES CXX
 )
 
@@ -194,11 +194,25 @@ target_link_libraries(bingo_server_integration_tests PRIVATE
 )
 
 # Automated TCP multiplayer integration suites
-foreach(suite IN ITEMS Gameplay Rematch Disconnect RoomLifecycle ReadyOrdering ReadyDisconnect MoveConcurrency MoveDisconnect)
+foreach(suite IN ITEMS
+        Gameplay
+        Rematch
+        Disconnect
+        RoomLifecycle
+        ReadyOrdering
+        ReadyDisconnect
+        MoveConcurrency
+        MoveDisconnect
+)
     string(TOLOWER "${suite}" suite_lower)
+
     add_executable(bingo_automated_${suite_lower}_tests
-            tests/multiplayer/Automated${suite}Tests.cpp)
-    target_link_libraries(bingo_automated_${suite_lower}_tests PRIVATE bingo_network)
+            tests/multiplayer/Automated${suite}Tests.cpp
+    )
+
+    target_link_libraries(bingo_automated_${suite_lower}_tests PRIVATE
+            bingo_network
+    )
 endforeach()
 
 # Initial handshake validation tests
@@ -219,86 +233,134 @@ target_link_libraries(bingo_request_validation_tests PRIVATE
         bingo_network
 )
 
+# Partial frame disconnect tests
+add_executable(bingo_automated_partial_frame_disconnect_tests
+        tests/multiplayer/AutomatedPartialFrameDisconnectTests.cpp
+)
+
+target_link_libraries(bingo_automated_partial_frame_disconnect_tests PRIVATE
+        bingo_network
+)
+
+# Client notification tests
+add_executable(bingo_client_notification_tests
+        tests/ClientNotificationTests.cpp
+        apps/client/ClientInput.cpp
+)
+
+if(WIN32)
+    target_sources(bingo_client_notification_tests PRIVATE
+            platform/src/windows/TerminalInput.cpp
+    )
+else()
+    target_sources(bingo_client_notification_tests PRIVATE
+            platform/src/linux/TerminalInput.cpp
+    )
+endif()
+
+target_include_directories(bingo_client_notification_tests PRIVATE
+        apps/client
+        platform/include
+)
+
+target_link_libraries(bingo_client_notification_tests PRIVATE
+        bingo_protocol
+)
+
 # Register tests
-add_test(
-        NAME ProtocolTests
+add_test(NAME ProtocolTests
         COMMAND bingo_protocol_tests
 )
 
-add_test(
-        NAME FrameTests
+add_test(NAME FrameTests
         COMMAND bingo_frame_tests
 )
 
-add_test(
-        NAME RoomTests
+add_test(NAME RoomTests
         COMMAND bingo_room_tests
 )
 
-add_test(
-        NAME GameTests
+add_test(NAME GameTests
         COMMAND bingo_game_tests
 )
 
-add_test(
-        NAME TcpConnectionTests
+add_test(NAME TcpConnectionTests
         COMMAND bingo_tcp_connection_tests
 )
 
-add_test(
-        NAME ServerIntegrationTests
+add_test(NAME ServerIntegrationTests
         COMMAND bingo_server_integration_tests
 )
 
-add_test(
-        NAME HandshakeValidationTests
+add_test(NAME HandshakeValidationTests
         COMMAND bingo_handshake_validation_tests
 )
 
-add_test(
-        NAME RequestValidationTests
+add_test(NAME RequestValidationTests
         COMMAND bingo_request_validation_tests
 )
 
-add_test(
-        NAME RandomizedGameTests
+add_test(NAME RandomizedGameTests
         COMMAND bingo_randomized_game_tests
 )
 
-add_test(NAME AutomatedGameplayTests COMMAND bingo_automated_gameplay_tests)
-add_test(NAME AutomatedRematchTests COMMAND bingo_automated_rematch_tests)
-add_test(NAME AutomatedDisconnectTests COMMAND bingo_automated_disconnect_tests)
-add_test(NAME AutomatedRoomLifecycleTests COMMAND bingo_automated_roomlifecycle_tests)
-add_test(NAME AutomatedReadyOrderingTests COMMAND bingo_automated_readyordering_tests)
+add_test(NAME AutomatedGameplayTests
+        COMMAND bingo_automated_gameplay_tests
+)
+
+add_test(NAME AutomatedRematchTests
+        COMMAND bingo_automated_rematch_tests
+)
+
+add_test(NAME AutomatedDisconnectTests
+        COMMAND bingo_automated_disconnect_tests
+)
+
+add_test(NAME AutomatedRoomLifecycleTests
+        COMMAND bingo_automated_roomlifecycle_tests
+)
+
+add_test(NAME AutomatedReadyOrderingTests
+        COMMAND bingo_automated_readyordering_tests
+)
+
 add_test(NAME AutomatedReadyDisconnectTests
-        COMMAND bingo_automated_readydisconnect_tests)
-add_test(NAME AutomatedMoveConcurrencyTests COMMAND bingo_automated_moveconcurrency_tests)
-add_test(NAME AutomatedMoveDisconnectTests COMMAND bingo_automated_movedisconnect_tests)
-add_executable(bingo_automated_partial_frame_disconnect_tests
-        tests/multiplayer/AutomatedPartialFrameDisconnectTests.cpp)
-target_link_libraries(bingo_automated_partial_frame_disconnect_tests PRIVATE bingo_network)
+        COMMAND bingo_automated_readydisconnect_tests
+)
+
+add_test(NAME AutomatedMoveConcurrencyTests
+        COMMAND bingo_automated_moveconcurrency_tests
+)
+
+add_test(NAME AutomatedMoveDisconnectTests
+        COMMAND bingo_automated_movedisconnect_tests
+)
+
 add_test(NAME AutomatedPartialFrameDisconnectTests
-        COMMAND bingo_automated_partial_frame_disconnect_tests)
+        COMMAND bingo_automated_partial_frame_disconnect_tests
+)
 
-add_executable(bingo_client_notification_tests
-        tests/ClientNotificationTests.cpp
-        apps/client/ClientInput.cpp)
-if(WIN32)
-    target_sources(bingo_client_notification_tests PRIVATE
-            platform/src/windows/TerminalInput.cpp)
-else()
-    target_sources(bingo_client_notification_tests PRIVATE
-            platform/src/linux/TerminalInput.cpp)
-endif()
-target_include_directories(bingo_client_notification_tests PRIVATE
-        apps/client platform/include)
-target_link_libraries(bingo_client_notification_tests PRIVATE bingo_protocol)
-add_test(NAME ClientNotificationTests COMMAND bingo_client_notification_tests)
+add_test(NAME ClientNotificationTests
+        COMMAND bingo_client_notification_tests
+)
 
-set_tests_properties(TcpConnectionTests PROPERTIES TIMEOUT 15)
-set_tests_properties(ServerIntegrationTests PROPERTIES TIMEOUT 30)
-set_tests_properties(HandshakeValidationTests PROPERTIES TIMEOUT 15)
-set_tests_properties(RequestValidationTests PROPERTIES TIMEOUT 15)
+# Test timeouts
+set_tests_properties(TcpConnectionTests PROPERTIES
+        TIMEOUT 15
+)
+
+set_tests_properties(ServerIntegrationTests PROPERTIES
+        TIMEOUT 30
+)
+
+set_tests_properties(HandshakeValidationTests PROPERTIES
+        TIMEOUT 15
+)
+
+set_tests_properties(RequestValidationTests PROPERTIES
+        TIMEOUT 15
+)
+
 set_tests_properties(
         AutomatedGameplayTests
         AutomatedRematchTests
@@ -311,28 +373,36 @@ set_tests_properties(
         AutomatedPartialFrameDisconnectTests
         PROPERTIES TIMEOUT 60
 )
-set_tests_properties(ClientNotificationTests PROPERTIES TIMEOUT 10)
+
+set_tests_properties(ClientNotificationTests PROPERTIES
+        TIMEOUT 10
+)
 
 # Compiler options
 set_project_options(bingo_protocol)
 set_project_options(bingo_network)
+
 set_project_options(bingo_server)
 set_project_options(bingo_client)
+
 set_project_options(bingo_protocol_tests)
 set_project_options(bingo_frame_tests)
 set_project_options(bingo_room_tests)
 set_project_options(bingo_game_tests)
+set_project_options(bingo_randomized_game_tests)
 set_project_options(bingo_tcp_connection_tests)
 set_project_options(bingo_server_integration_tests)
 set_project_options(bingo_handshake_validation_tests)
 set_project_options(bingo_request_validation_tests)
-set_project_options(bingo_randomized_game_tests)
+
 set_project_options(bingo_automated_gameplay_tests)
 set_project_options(bingo_automated_rematch_tests)
 set_project_options(bingo_automated_disconnect_tests)
 set_project_options(bingo_automated_roomlifecycle_tests)
 set_project_options(bingo_automated_readyordering_tests)
+set_project_options(bingo_automated_readydisconnect_tests)
 set_project_options(bingo_automated_moveconcurrency_tests)
 set_project_options(bingo_automated_movedisconnect_tests)
 set_project_options(bingo_automated_partial_frame_disconnect_tests)
+
 set_project_options(bingo_client_notification_tests)
