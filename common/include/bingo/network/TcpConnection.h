@@ -8,6 +8,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <deque>
 #include <functional>
@@ -64,7 +65,10 @@ namespace bingo::network {
         void asyncConnect(const std::string& host, std::uint16_t port,
                           ConnectHandler handler);
         void sendMessage(const bingo::protocol::Message& message);
-        bingo::protocol::Message receiveMessage();
+        bingo::protocol::Message receiveMessage(
+                    std::chrono::milliseconds timeout =
+                        std::chrono::milliseconds::max()
+        );
 
         // Thread-safe snapshot; true does not guarantee a later send succeeds.
         bool isOpen() const;

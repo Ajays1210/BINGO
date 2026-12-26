@@ -3,6 +3,7 @@
 #include "bingo/network/TcpConnection.h"
 #include "bingo/protocol/Message.h"
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
@@ -22,7 +23,9 @@ void TcpServer::handleClient(
 
     try {
         // Step 1: Receive CONNECT.
-        const auto message = client->receiveMessage();
+        const auto message = client->receiveMessage(
+    std::chrono::seconds(5)
+        );
 
         if (message.type != bingo::protocol::MessageType::CONNECT) {
             throw std::runtime_error("Expected CONNECT message");
