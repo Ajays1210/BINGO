@@ -234,9 +234,7 @@ The server is authoritative: clients send requests, while the server validates m
 
 ## Testing
 
-The project includes **20 automated CTest suites** covering protocol
-validation, TCP networking, server lifecycle, game logic, multiplayer
-workflows, concurrency, disconnect handling and client notifications.
+The project includes **20 automated CTest suites** covering protocol validation, TCP networking, server lifecycle, game logic, multiplayer workflows, concurrency, disconnect handling and client notifications.
 
 Run all tests after building:
 
@@ -254,6 +252,7 @@ ctest --test-dir build --output-on-failure
 | GameTests | Bingo game logic |
 | TcpConnectionTests | TCP connection behavior |
 | ServerIntegrationTests | Real client-server integration |
+| ServerShutdownEdgeCaseTests | Server shutdown and lifecycle edge cases |
 | HandshakeValidationTests | Initial handshake validation |
 | RequestValidationTests | Client request validation |
 | RandomizedGameTests | Randomized game scenarios |
@@ -262,14 +261,15 @@ ctest --test-dir build --output-on-failure
 | AutomatedDisconnectTests | Multiplayer disconnect handling |
 | AutomatedRoomLifecycleTests | Room lifecycle scenarios |
 | AutomatedReadyOrderingTests | Player readiness notification ordering |
+| AutomatedReadyDisconnectTests | Disconnect handling during readiness |
 | AutomatedMoveConcurrencyTests | Concurrent move handling |
 | AutomatedMoveDisconnectTests | Move and disconnect synchronization |
 | AutomatedPartialFrameDisconnectTests | Recovery from partial-frame disconnects |
 | ClientNotificationTests | Client notification and workflow reliability |
 
-All 18 suites are registered with CTest.
+All **20 test suites** are registered with CTest.
 
-The tests include real TCP client-server interactions and automated scenarios designed to exercise important multiplayer and concurrency behavior.
+The test suite includes unit tests, real TCP client-server interactions and automated multiplayer scenarios designed to exercise networking, protocol validation, concurrency and lifecycle behavior.
 
 ## Continuous Integration
 
