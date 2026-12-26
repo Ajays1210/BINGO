@@ -1,3 +1,4 @@
+
 #include "ClientShutdown.h"
 
 #include <chrono>
@@ -6,51 +7,62 @@
 #include <memory>
 
 void stopClientNetworking(ClientConnection& clientConnection) {
-    if (clientConnection.asyncStarted &&
-        clientConnection.ioThread.joinable()) {
+    if (!clientConnection.asyncStarted ||
+        !clientConnection.ioThread.joinable()) {
+        return;
+        }
 
-        auto closePromise = std::make_shared<
-            std::promise<boost::system::error_code>>();
+    auto closePromise = std::make_shared<
+        std::promise<boost::system::error_code>>();
 
-        auto closeFuture = closePromise->get_future();
+    auto closeFuture = closePromise->get_future();
 
-        const auto requestError =
-            clientConnection.tcpConnection->asyncClose(
-                [closePromise](
-                    const boost::system::error_code& error
-                ) {
-                    closePromise->set_value(error);
-                }
-            );
+    const auto requestError =
+        clientConnection.tcpConnection->asyncClose(
+            [closePromise](
+                const boost::system::error_code& error
+            ) {
+                closePromise->set_value(error);
+            }
+        );
 
-        if (requestError) {
-            std::cerr << "Connection close completed with an error: "
-                      << requestError.message() << '\n';
-        } else {
-            if (closeFuture.wait_for(std::chrono::seconds(5)) !=
-                std::future_status::ready) {
+    bool closeTimedOut = false;
 
-                std::cerr
-                    << "Connection close is taking longer than expected; "
-                    << "keeping the I/O worker alive until cancellation "
-                    << "completes.\n";
-                }
+    if (requestError) {
+        std::cerr << "Connection close request failed: "
+                  << requestError.message() << '\n';
+    } else {
+        const auto closeStatus =
+            closeFuture.wait_for(std::chrono::seconds(5));
 
+        if (closeStatus == std::future_status::ready) {
             const auto closeError = closeFuture.get();
 
             if (closeError) {
                 std::cerr << "Connection close completed with an error: "
                           << closeError.message() << '\n';
             }
+        } else {
+            closeTimedOut = true;
+
+            std::cerr
+                << "Connection close timed out after 5 seconds. "
+                << "Stopping the I/O context.\n";
         }
+    }
 
-        // The signal_set has an outstanding asynchronous wait.
-        // Stop the I/O context so its worker can exit.
-        clientConnection.ioWork.reset();
-        clientConnection.ioContext.stop();
+    // Release the work guard and stop the I/O context.
+    // This also handles an outstanding signal_set asynchronous wait.
+    clientConnection.ioWork.reset();
+    clientConnection.ioContext.stop();
 
-        clientConnection.ioThread.join();
+    // Wait for the I/O worker to exit.
+    clientConnection.ioThread.join();
 
-        clientConnection.asyncStarted = false;
-        }
+    clientConnection.asyncStarted = false;
+
+    if (closeTimedOut) {
+        std::cerr
+            << "I/O worker stopped after the shutdown timeout.\n";
+    }
 }
