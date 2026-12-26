@@ -34,15 +34,10 @@ GameWorkflowResult runGameWorkflow(ClientSession& session) {
                 std::uint64_t previousStateVersion = 0;
 
                 {
-                    std::unique_lock<std::mutex> lock(
-                        messageQueue.mutex
-                    );
-
-                    messageQueue.condition.wait(lock, [&]() {
-                        return messageQueue.inputAvailable ||
-                               messageQueue.gameOver ||
-                               messageQueue.stopped;
+                    waitForClientState(messageQueue, [](const auto& state) {
+                        return state.inputAvailable || state.gameOver || state.stopped;
                     });
+                    std::unique_lock<std::mutex> lock(messageQueue.mutex);
 
                     if (messageQueue.stopped) {
                         if (!messageQueue.inputError.empty()) {
@@ -187,16 +182,11 @@ GameWorkflowResult runGameWorkflow(ClientSession& session) {
 
                 // Wait for the corresponding GAME_STATE update.
                 {
-                    std::unique_lock<std::mutex> lock(
-                        messageQueue.mutex
-                    );
-
-                    messageQueue.condition.wait(lock, [&]() {
-                        return messageQueue.stateVersion >
-                                   previousStateVersion ||
-                               messageQueue.gameOver ||
-                               messageQueue.stopped;
+                    waitForClientState(messageQueue, [&](const auto& state) {
+                        return state.stateVersion > previousStateVersion ||
+                               state.gameOver || state.stopped;
                     });
+                    std::unique_lock<std::mutex> lock(messageQueue.mutex);
 
                     messageQueue.movePending = false;
 
@@ -253,15 +243,11 @@ GameWorkflowResult runGameWorkflow(ClientSession& session) {
 
             // Wait until the GAME_OVER notification is processed.
             {
-                std::unique_lock<std::mutex> lock(
-                    messageQueue.mutex
-                );
-
-                messageQueue.condition.wait(lock, [&]() {
-                    return messageQueue.gameOverMessageReceived ||
-                           messageQueue.opponentDisconnected ||
-                           messageQueue.stopped;
+                waitForClientState(messageQueue, [](const auto& state) {
+                    return state.gameOverMessageReceived ||
+                           state.opponentDisconnected || state.stopped;
                 });
+                std::unique_lock<std::mutex> lock(messageQueue.mutex);
 
                 if (messageQueue.opponentDisconnected) {
                     messageQueue.opponentDisconnected = false;

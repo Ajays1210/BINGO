@@ -5,6 +5,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace bingo::platform {
 
@@ -20,7 +21,9 @@ namespace bingo::platform {
 
         std::optional<std::string> readLine(
             const std::string& prompt,
-            const std::function<InputState()>& getInputState
+            const std::function<InputState()>& getInputState,
+            const std::function<std::vector<std::string>()>&
+                takeNotifications = {}
         );
     };
 

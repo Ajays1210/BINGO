@@ -252,13 +252,12 @@ RoomWorkflowResult runRoomWorkflow(ClientSession& session) {
                 std::cout << "\nYou are READY!\n";
                 std::cout << "Waiting for the other player...\n";
 
-                std::unique_lock<std::mutex> lock(messageQueue.mutex);
-
-                messageQueue.condition.wait(lock, [&]() {
-                    return messageQueue.gameStarted ||
-                           messageQueue.opponentDisconnected ||
-                           messageQueue.stopped;
+                waitForClientState(messageQueue, [](const auto& state) {
+                    return state.gameStarted || state.opponentDisconnected ||
+                           state.stopped;
                 });
+
+                std::unique_lock<std::mutex> lock(messageQueue.mutex);
 
                 if (messageQueue.opponentDisconnected) {
                     messageQueue.opponentDisconnected = false;
