@@ -1,38 +1,40 @@
-# BINGO – Cross-Platform Multiplayer Game
+# BINGO — Cross-Platform Multiplayer Game
 
-## Overview
+A two-player multiplayer BINGO game built with **C++20**, **Boost.Asio**, and **TCP networking**. BINGO uses a client-server architecture to let two players play together over a local network.
 
-BINGO is a two-player multiplayer Bingo game developed in **C++20**. It uses TCP networking and a client-server architecture to allow two players to play together over a local network.
-
-The project supports both Linux and Windows through a shared codebase, with platform-specific terminal input handling.
+The project is designed as a cross-platform C++ application, supporting both Linux and Windows from a shared codebase.
 
 ## Features
 
 - Two-player multiplayer gameplay.
-- Cross-platform support for Linux and Windows.
-- TCP networking using Boost.Asio.
-- JSON-based communication protocol.
+- Cross-platform Linux and Windows support.
+- TCP client-server communication using Boost.Asio.
+- JSON-based application protocol.
 - Message framing over TCP.
 - Room creation and joining.
-- Player ready system.
-- Server-authoritative game logic.
-- Randomly generated 5×5 Bingo boards.
-- Turn-based number calling.
-- Horizontal, vertical and diagonal line detection.
+- Player readiness system.
+- Server-authoritative game state and move validation.
+- Randomized 5×5 Bingo boards containing numbers 1–25.
+- Turn-based gameplay.
+- Horizontal, vertical, and diagonal line detection.
+- Five completed lines required to win.
 - Rematch support.
 - Player disconnect detection and room cleanup.
-- Automated unit, integration and multiplayer tests.
-- Cross-platform continuous integration using GitHub Actions.
+- Protocol, integration, multiplayer, and concurrency-focused tests.
+- GitHub Actions CI for Linux, Windows, and sanitizer testing.
 
-## Technologies Used
+## Technologies
 
-- **C++20** – Core programming language.
-- **CMake** – Cross-platform build system.
-- **Boost.Asio** – TCP networking.
-- **nlohmann/json** – JSON serialization.
-- **Threads** – Concurrent client handling.
-- **Git and GitHub** – Version control.
-- **GitHub Actions** – Automated cross-platform builds and tests.
+| Technology | Purpose |
+|---|---|
+| C++20 | Core application |
+| CMake | Cross-platform build system |
+| Boost.Asio | TCP networking |
+| nlohmann/json | JSON serialization |
+| Threads | Concurrent client handling |
+| CTest | Automated test execution |
+| Git and GitHub | Version control and collaboration |
+| GitHub Actions | Automated CI |
 
 ## Project Structure
 
@@ -40,54 +42,30 @@ The project supports both Linux and Windows through a shared codebase, with plat
 BINGO/
 ├── .github/
 │   └── workflows/
-│       └── ci.yml                       # Linux and Windows CI workflow
+│       └── ci.yml
 ├── apps/
-│   ├── client/
-│   │   ├── main.cpp                     # Client entry point
-│   │   ├── ClientApplication.*          # Application coordination
-│   │   ├── ClientConnection.*           # Connection and handshake
-│   │   ├── ClientRoomWorkflow.*         # Room operations
-│   │   ├── ClientGameWorkflow.*         # Gameplay and move handling
-│   │   ├── ClientRematchWorkflow.*      # Rematch flow
-│   │   ├── ClientShutdown.*             # Client shutdown
-│   │   ├── ClientInput.*                # Keyboard and menu input
-│   │   ├── ClientRequests.*             # Request/response handling
-│   │   ├── ClientReceiver.*             # Asynchronous message receiving
-│   │   ├── ClientSession.h              # Shared session state
-│   │   ├── ClientState.h                # Message queue state
-│   │   └── TerminalRendering.*          # Terminal and board rendering
-│   └── server/
-│       └── main.cpp                     # Server entry point
+│   ├── client/             # Client application and workflows
+│   └── server/             # Server entry point
 ├── common/
 │   ├── include/bingo/
-│   │   ├── network/
-│   │   └── protocol/
+│   │   ├── network/        # TCP connection interfaces
+│   │   └── protocol/       # Message and frame interfaces
 │   └── src/
-│       ├── network/
-│       └── protocol/
+│       ├── network/        # TCP connection implementation
+│       └── protocol/       # JSON messages and framing
 ├── server/
 │   ├── include/bingo/server/
-│   └── src/
-│       ├── TcpServer.cpp
-│       ├── TcpServerClient.cpp
-│       ├── TcpServerRequests.cpp
-│       ├── TcpServerRoomRequests.cpp
-│       ├── TcpServerGameRequests.cpp
-│       ├── TcpServerRematch.cpp
-│       ├── TcpServerDisconnect.cpp
-│       ├── TcpServerMessaging.cpp
-│       ├── Game.cpp
-│       ├── Room.cpp
-│       └── RoomManager.cpp
+│   └── src/                # Server, room, and game logic
 ├── platform/
-│   ├── include/
+│   ├── include/            # Platform-specific interfaces
 │   └── src/
-│       ├── linux/
-│       └── windows/
+│       ├── linux/          # Linux terminal input
+│       └── windows/        # Windows terminal input
 ├── tests/
-│   ├── multiplayer/
-│   └── ...                              # Automated test suites
+│   ├── multiplayer/        # Automated multiplayer tests
+│   └── *.cpp               # Unit and integration tests
 ├── CMakeLists.txt
+├── LICENSE
 └── README.md
 ```
 
@@ -97,7 +75,7 @@ BINGO/
 - CMake 3.20 or newer.
 - Boost development libraries with Boost.Asio.
 - nlohmann/json 3.2.0 or newer.
-- Threads support.
+- Platform thread support.
 
 ### Linux
 
@@ -110,9 +88,9 @@ sudo apt install build-essential cmake libboost-dev nlohmann-json3-dev
 
 ### Windows
 
-The project can be built using MinGW through MSYS2 UCRT64.
+The project can be built with MinGW using the MSYS2 UCRT64 environment.
 
-Install the required packages in the MSYS2 UCRT64 terminal:
+Install the required packages from the MSYS2 UCRT64 terminal:
 
 ```bash
 pacman -S --needed \
@@ -123,7 +101,7 @@ pacman -S --needed \
     mingw-w64-ucrt-x86_64-nlohmann-json
 ```
 
-Configure CLion to use the MSYS2 UCRT64 toolchain.
+Configure your IDE, such as CLion, to use the MSYS2 UCRT64 toolchain.
 
 ## Clone the Repository
 
@@ -134,38 +112,38 @@ cd BINGO
 
 ## Build Instructions
 
-### 1. Configure
+Configure the project:
 
 ```bash
 cmake -S . -B build
 ```
 
-### 2. Build
+Build all targets:
 
 ```bash
 cmake --build build --parallel
 ```
 
-The executables are generated inside the configured CMake build directory.
+CMake places the executables in the `bin` directory inside the selected build directory.
 
-Main executables:
+The main executables are:
 
 - `bingo_server`
 - `bingo_client`
 
 ## Running the Game
 
-BINGO uses a client-server architecture. One machine hosts the server, and both players connect through their clients.
+BINGO uses a client-server architecture. One machine runs the server, and both players connect to it using their clients.
 
 ### 1. Start the server
 
-Linux:
+**Linux:**
 
 ```bash
 ./build/bin/bingo_server
 ```
 
-Windows:
+**Windows PowerShell:**
 
 ```powershell
 .\build\bin\bingo_server.exe
@@ -175,24 +153,24 @@ The server listens on TCP port **4000**.
 
 ### 2. Start the clients
 
-Linux:
+**Linux:**
 
 ```bash
 ./build/bin/bingo_client
 ```
 
-Windows:
+**Windows PowerShell:**
 
 ```powershell
 .\build\bin\bingo_client.exe
 ```
 
-The client asks for the server IP address.
+Each client asks for a player name and the server IP address.
 
-- For a game on the same machine, press Enter to use `127.0.0.1`.
-- For LAN multiplayer, enter the local IP address of the server machine.
+- For a game on the same machine, press Enter to use localhost.
+- For LAN multiplayer, enter the local IP address of the machine running the server.
 
-For example:
+Example server address:
 
 ```text
 192.168.1.100
@@ -200,41 +178,64 @@ For example:
 
 Both players must connect to the same server.
 
-**Network note:** The server machine's firewall must allow incoming TCP connections on port 4000. Both machines must be on a network that allows communication between them.
+**Network requirements:**
 
-## How the Game Works
+- Both machines must be on a network that permits communication between them.
+- The server machine's firewall must allow incoming TCP connections on port 4000.
+- The server must remain running while players are connected.
 
-1. The first player connects and creates a room.
-2. The second player connects and joins that room.
-3. Both players mark themselves as ready.
-4. The server starts the game and provides each player with their board.
-5. Players take turns calling numbers from 1 to 25.
-6. The server validates moves and broadcasts updated game states.
-7. The first player to complete five Bingo lines wins.
+## Game Rules
 
-Winning lines include:
-
-- Horizontal rows.
-- Vertical columns.
-- Both diagonals.
-
-Players can request a rematch after a game ends.
+- A room supports a maximum of two players.
+- Each player receives a randomized 5×5 board.
+- Each board contains the numbers 1–25.
+- Players take turns selecting numbers.
+- The server validates moves and maintains the official game state.
+- Completed horizontal rows, vertical columns, and both diagonals count as Bingo lines.
+- A player wins after completing five lines, spelling B-I-N-G-O.
+- Players can request a rematch after a game ends.
 
 ## Architecture
 
-The client entry point starts the application coordinator, which delegates connection setup, room, game, rematch and shutdown workflows to focused modules. Input, request handling, asynchronous receiving, shared queue state and terminal rendering have separate components.
+BINGO separates the client, server, common networking and protocol code, platform-specific input handling, and automated tests.
 
-The server entry point starts `TcpServer`. Dedicated implementation files handle client handshakes, request dispatch, room requests, game moves, rematches, disconnect cleanup and session messaging.
+### Client
 
-`RoomManager`, `Room` and `Game` handle room management and game behavior. The common networking component provides TCP operations, while protocol components define JSON messages and TCP framing.
+The client is divided into focused workflows for:
 
-Platform-specific terminal input is selected by CMake.
+- Server connection and handshake.
+- Room creation and joining.
+- Ready-state handling.
+- Gameplay and move requests.
+- Rematch handling.
+- Asynchronous message receiving.
+- Terminal input and rendering.
+- Shutdown and cleanup.
 
-The server is authoritative: clients send requests, while the server validates moves and maintains the official game state.
+### Server
+
+The server manages:
+
+- Client connections and sessions.
+- Player registration.
+- Room creation and membership.
+- Player readiness.
+- Game creation and state.
+- Move validation.
+- Rematches.
+- Disconnect handling and room cleanup.
+
+### Common Networking and Protocol
+
+The common components provide TCP connection handling, JSON message serialization and validation, and TCP message framing.
+
+### Server-Authoritative Gameplay
+
+Clients send requests to the server. The server validates requests and maintains the official game state, preventing clients from independently deciding game outcomes.
 
 ## Testing
 
-The project includes **20 automated CTest suites** covering protocol validation, TCP networking, server lifecycle, game logic, multiplayer workflows, concurrency, disconnect handling and client notifications.
+The project contains **20 automated CTest suites**.
 
 Run all tests after building:
 
@@ -264,68 +265,72 @@ ctest --test-dir build --output-on-failure
 | AutomatedReadyDisconnectTests | Disconnect handling during readiness |
 | AutomatedMoveConcurrencyTests | Concurrent move handling |
 | AutomatedMoveDisconnectTests | Move and disconnect synchronization |
-| AutomatedPartialFrameDisconnectTests | Recovery from partial-frame disconnects |
+| AutomatedPartialFrameDisconnectTests | Partial-frame disconnect handling |
 | ClientNotificationTests | Client notification and workflow reliability |
 
-All **20 test suites** are registered with CTest.
-
-The test suite includes unit tests, real TCP client-server interactions and automated multiplayer scenarios designed to exercise networking, protocol validation, concurrency and lifecycle behavior.
+The suites include unit tests, TCP integration tests, automated multiplayer scenarios, protocol edge cases, concurrency scenarios, and disconnect handling.
 
 ## Continuous Integration
 
-The project uses **GitHub Actions** to automatically build and test the code on both Linux and Windows.
+GitHub Actions automatically builds and tests the project.
 
-The workflow is located at:
+Workflow file:
 
 ```text
 .github/workflows/ci.yml
 ```
 
-It runs on:
+The workflow runs on:
 
 - Pushes to the `v.2` branch.
 - Pull requests targeting the `v.2` branch.
 - Manual workflow dispatch.
 
-The workflow performs:
+It contains four jobs:
 
-1. Repository checkout.
-2. Dependency installation.
-3. CMake configuration.
-4. Project compilation.
-5. Execution of all CTest suites.
+| Job | Purpose |
+|---|---|
+| Linux Build and Tests | Standard Linux build and all 20 tests |
+| Linux Address and Undefined Behavior Sanitizers | ASan and UBSan testing |
+| Linux ThreadSanitizer | Thread and concurrency error detection |
+| Windows Build and Tests | Standard Windows build and all 20 tests |
 
-View the workflow results:
-
-[GitHub Actions – BINGO CI](https://github.com/Ajays1210/BINGO/actions)
+View the workflow results: [GitHub Actions — BINGO CI](https://github.com/Ajays1210/BINGO/actions).
 
 ## Development Status
 
 Implemented:
 
-- Core two-player multiplayer gameplay.
+- Two-player multiplayer gameplay.
 - Linux and Windows support.
 - TCP client-server communication.
-- JSON-based message protocol and TCP framing.
+- JSON protocol and TCP framing.
 - Room creation and joining.
 - Player readiness and turn handling.
 - Server-authoritative game logic.
 - Rematch support.
-- Player disconnection detection and cleanup.
-- Automated unit, integration and multiplayer tests.
-- Concurrency-focused automated tests.
-- Client notification handling.
+- Disconnect detection and cleanup.
+- Protocol and invalid-request validation.
+- Automated unit and integration tests.
+- Concurrency-focused test coverage.
 - Cross-platform GitHub Actions CI.
+- Address, undefined-behavior, and thread sanitizer CI jobs.
 
-### Future Improvements
+### Future Development
+
+The following are planned for future versions:
 
 - Graphical user interface.
+- Mouse-based interaction.
+- Improved visual presentation.
 - Internet multiplayer hosting.
-- Further user experience improvements.
+- Easier distribution and deployment.
+
+The current version is a terminal-based LAN multiplayer game. A graphical interface and internet multiplayer are not part of the current release.
 
 ## Project Purpose
 
-This project is a practical learning exercise focused on:
+BINGO is a practical C++ learning and engineering project focused on:
 
 - Modern C++ programming.
 - TCP socket programming.
@@ -336,3 +341,7 @@ This project is a practical learning exercise focused on:
 - CMake and dependency management.
 - Unit and integration testing.
 - Debugging and software design.
+
+## License
+
+This project is licensed under the MIT License. See [LICENSE](LICENSE) for details.
