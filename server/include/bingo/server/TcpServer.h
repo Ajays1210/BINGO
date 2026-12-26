@@ -97,6 +97,9 @@ namespace bingo::server {
         // While held, RoomManager methods may acquire RoomManager::roomsMutex;
         // preserve this roomMembershipMutex -> roomsMutex order.
         std::mutex roomMembershipMutex;
+        // Serialize each READY notification batch and its optional GAME_START
+        // without holding roomMembershipMutex during network sends.
+        std::mutex readyPublicationMutex;
         // A room remains here until both GAME_START sends complete. Move
         // handlers wait on this set without holding the mutex while asleep.
         std::condition_variable gameStartupCondition;

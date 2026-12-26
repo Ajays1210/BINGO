@@ -182,6 +182,11 @@ void TcpServer::handlePlayerReady(
     const std::string& playerName,
     const bingo::protocol::Message& request
 ) {
+    // A whole readiness publication (both PLAYER_READY notifications and,
+    // when applicable, both GAME_START messages) must stay ordered against
+    // another ready handler. Network sends remain outside roomMembershipMutex.
+    std::lock_guard<std::mutex> publicationLock(readyPublicationMutex);
+
     bingo::protocol::Message result;
     result.requestId = request.requestId;
 
