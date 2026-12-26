@@ -193,14 +193,13 @@ target_link_libraries(bingo_server_integration_tests PRIVATE
         bingo_network
 )
 
-# Automated TCP multiplayer tests
-add_executable(bingo_automated_multiplayer_tests
-        tests/AutomatedMultiplayerTests.cpp
-)
-
-target_link_libraries(bingo_automated_multiplayer_tests PRIVATE
-        bingo_network
-)
+# Automated TCP multiplayer integration suites
+foreach(suite IN ITEMS Gameplay Rematch Disconnect RoomLifecycle)
+    string(TOLOWER "${suite}" suite_lower)
+    add_executable(bingo_automated_${suite_lower}_tests
+            tests/multiplayer/Automated${suite}Tests.cpp)
+    target_link_libraries(bingo_automated_${suite_lower}_tests PRIVATE bingo_network)
+endforeach()
 
 # Initial handshake validation tests
 add_executable(bingo_handshake_validation_tests
@@ -266,16 +265,17 @@ add_test(
         COMMAND bingo_randomized_game_tests
 )
 
-add_test(
-        NAME AutomatedMultiplayerTests
-        COMMAND bingo_automated_multiplayer_tests
-)
+add_test(NAME AutomatedGameplayTests COMMAND bingo_automated_gameplay_tests)
+add_test(NAME AutomatedRematchTests COMMAND bingo_automated_rematch_tests)
+add_test(NAME AutomatedDisconnectTests COMMAND bingo_automated_disconnect_tests)
+add_test(NAME AutomatedRoomLifecycleTests COMMAND bingo_automated_roomlifecycle_tests)
 
 set_tests_properties(TcpConnectionTests PROPERTIES TIMEOUT 15)
 set_tests_properties(ServerIntegrationTests PROPERTIES TIMEOUT 30)
 set_tests_properties(HandshakeValidationTests PROPERTIES TIMEOUT 15)
 set_tests_properties(RequestValidationTests PROPERTIES TIMEOUT 15)
-set_tests_properties(AutomatedMultiplayerTests PROPERTIES TIMEOUT 30)
+set_tests_properties(AutomatedGameplayTests AutomatedRematchTests
+        AutomatedDisconnectTests AutomatedRoomLifecycleTests PROPERTIES TIMEOUT 45)
 
 # Compiler options
 set_project_options(bingo_protocol)
@@ -291,4 +291,7 @@ set_project_options(bingo_server_integration_tests)
 set_project_options(bingo_handshake_validation_tests)
 set_project_options(bingo_request_validation_tests)
 set_project_options(bingo_randomized_game_tests)
-set_project_options(bingo_automated_multiplayer_tests)
+set_project_options(bingo_automated_gameplay_tests)
+set_project_options(bingo_automated_rematch_tests)
+set_project_options(bingo_automated_disconnect_tests)
+set_project_options(bingo_automated_roomlifecycle_tests)

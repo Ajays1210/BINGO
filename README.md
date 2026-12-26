@@ -224,7 +224,9 @@ The server is authoritative: clients send requests, while the server validates m
 
 ## Testing
 
-The project includes six automated test suites.
+The project includes ten automated test suites, including protocol and frame
+validation, room and game rules, randomized gameplay, request and handshake
+validation, and real TCP server/client integration.
 
 Run all tests after building:
 
@@ -242,6 +244,10 @@ Test coverage:
 | GameTests | Bingo game logic |
 | TcpConnectionTests | TCP connection behavior |
 | ServerIntegrationTests | Real client-server integration |
+| HandshakeValidationTests | Initial handshake validation |
+| RequestValidationTests | Client request validation |
+| RandomizedGameTests | 1,000 randomized games |
+| AutomatedMultiplayerTests | Two real TCP clients through gameplay and rematch |
 
 The server integration test verifies:
 
@@ -252,7 +258,7 @@ The server integration test verifies:
 - Opponent disconnect notification.
 - Server shutdown.
 
-The six suites are registered with CTest and can be run on either supported platform. Windows compatibility is maintained in the CMake platform selection and networking dependencies; run the same configure, build, and CTest commands in the Windows toolchain to verify a local build.
+All ten suites are registered with CTest. Run the same configure, build, and CTest commands in the Windows toolchain to verify a local Windows build.
 
 ## Development Status
 

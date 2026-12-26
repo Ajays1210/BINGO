@@ -1,3 +1,4 @@
+
 #include "bingo/network/TcpConnection.h"
 #include "bingo/protocol/Message.h"
 #include "bingo/server/TcpServer.h"
@@ -50,6 +51,26 @@ Message receiveExpected(
     return message;
 }
 
+Message receiveExpectedRequest(
+    TcpConnection& connection,
+    MessageType expectedType,
+    std::uint64_t requestId,
+    const std::string& description
+) {
+    Message message = receiveExpected(
+        connection,
+        expectedType,
+        description
+    );
+
+    require(
+        message.requestId == requestId,
+        description + ": incorrect request ID"
+    );
+
+    return message;
+}
+
 std::uint64_t connectPlayer(
     TcpConnection& connection,
     const std::string& name,
@@ -60,15 +81,11 @@ std::uint64_t connectPlayer(
 
     connection.sendMessage(request);
 
-    const Message response = receiveExpected(
+    const Message response = receiveExpectedRequest(
         connection,
         MessageType::CONNECTED,
+        requestId,
         "Player connection"
-    );
-
-    require(
-        response.requestId == requestId,
-        "CONNECTED contains the wrong request ID"
     );
 
     require(
@@ -152,6 +169,43 @@ void verifyBoard(const Message& startMessage) {
     }
 }
 
+void verifyGameStart(
+    const Message& startOne,
+    const Message& startTwo,
+    std::uint64_t playerOneId,
+    std::uint64_t playerTwoId
+) {
+    verifyBoard(startOne);
+    verifyBoard(startTwo);
+
+    require(
+        startOne.payload.at("player_id").get<std::uint64_t>() ==
+            playerOneId,
+        "Player one received the wrong player ID"
+    );
+
+    require(
+        startTwo.payload.at("player_id").get<std::uint64_t>() ==
+            playerTwoId,
+        "Player two received the wrong player ID"
+    );
+
+    require(
+        startOne.payload.at("current_player_id") ==
+            startTwo.payload.at("current_player_id"),
+        "Players received different starting turns"
+    );
+
+    const auto currentPlayerId =
+        startOne.payload.at("current_player_id").get<std::uint64_t>();
+
+    require(
+        currentPlayerId == playerOneId ||
+            currentPlayerId == playerTwoId,
+        "Server selected an unknown starting player"
+    );
+}
+
 void runAutomatedMultiplayerTest() {
     boost::asio::io_context serverIo;
 
@@ -178,7 +232,7 @@ void runAutomatedMultiplayerTest() {
         TcpConnection playerOne(clientIo);
         TcpConnection playerTwo(clientIo);
 
-        // 1. Connect two actual TCP clients.
+        // 1. Connect two real TCP clients.
         playerOne.connect("127.0.0.1", port);
         playerTwo.connect("127.0.0.1", port);
 
@@ -199,9 +253,10 @@ void runAutomatedMultiplayerTest() {
 
         playerOne.sendMessage(createRequest);
 
-        const Message created = receiveExpected(
+        const Message created = receiveExpectedRequest(
             playerOne,
             MessageType::ROOM_CREATED,
+            10,
             "Room creation"
         );
 
@@ -217,9 +272,10 @@ void runAutomatedMultiplayerTest() {
         joinRequest.payload = {{"room_id", roomId}};
         playerTwo.sendMessage(joinRequest);
 
-        const Message joined = receiveExpected(
+        const Message joined = receiveExpectedRequest(
             playerTwo,
             MessageType::ROOM_JOINED,
+            20,
             "Room joining"
         );
 
@@ -234,9 +290,10 @@ void runAutomatedMultiplayerTest() {
 
         playerOne.sendMessage(readyOne);
 
-        static_cast<void>(receiveExpected(
+        static_cast<void>(receiveExpectedRequest(
             playerOne,
             MessageType::PLAYER_READY,
+            30,
             "Player one readiness"
         ));
 
@@ -245,47 +302,29 @@ void runAutomatedMultiplayerTest() {
 
         playerTwo.sendMessage(readyTwo);
 
-        // 5. Both clients receive their game-start messages.
+        // 5. Both clients receive GAME_START.
         const Message startOne = receiveGameStart(playerOne);
         const Message startTwo = receiveGameStart(playerTwo);
 
-        verifyBoard(startOne);
-        verifyBoard(startTwo);
-
-        require(
-            startOne.payload.at("player_id").get<std::uint64_t>() ==
-                playerOneId,
-            "Player one received the wrong player ID"
-        );
-
-        require(
-            startTwo.payload.at("player_id").get<std::uint64_t>() ==
-                playerTwoId,
-            "Player two received the wrong player ID"
+        verifyGameStart(
+            startOne,
+            startTwo,
+            playerOneId,
+            playerTwoId
         );
 
         std::uint64_t currentPlayerId =
             startOne.payload.at("current_player_id")
                 .get<std::uint64_t>();
 
-        require(
-            currentPlayerId ==
-                startTwo.payload.at("current_player_id")
-                    .get<std::uint64_t>(),
-            "Players received different starting turns"
-        );
+        const std::uint64_t originalStartingPlayerId =
+            currentPlayerId;
 
-        require(
-            currentPlayerId == playerOneId ||
-                currentPlayerId == playerTwoId,
-            "Server selected an unknown starting player"
-        );
-
-        // 6. Generate a randomized order of all 25 possible numbers.
+        // 6. Play a complete game using a reproducible move sequence.
         std::vector<int> numbers(25);
         std::iota(numbers.begin(), numbers.end(), 1);
 
-        std::mt19937 generator(std::random_device{}());
+        std::mt19937 generator(0xB1A60u);
         std::shuffle(numbers.begin(), numbers.end(), generator);
 
         std::size_t acceptedMoves = 0;
@@ -301,7 +340,6 @@ void runAutomatedMultiplayerTest() {
                     ? playerOne
                     : playerTwo;
 
-            // Submit a move for the player whose turn it is.
             Message moveRequest = makeRequest(
                 MessageType::MAKE_MOVE,
                 100 + acceptedMoves
@@ -331,7 +369,7 @@ void runAutomatedMultiplayerTest() {
                 "MOVE_RESULT contains the wrong number"
             );
 
-            // Both clients must receive the updated game state.
+            // Both clients receive the updated game state.
             const Message stateOne = receiveExpected(
                 playerOne,
                 MessageType::GAME_STATE,
@@ -434,7 +472,7 @@ void runAutomatedMultiplayerTest() {
                 }
 
                 std::cout
-                    << "\nGame completed successfully.\n"
+                    << "\nFirst game completed successfully.\n"
                     << "  Accepted moves: " << acceptedMoves << '\n'
                     << "  Result: " << (tie ? "Tie" : "Winner declared")
                     << '\n';
@@ -462,6 +500,197 @@ void runAutomatedMultiplayerTest() {
             "Game accepted more than 25 moves"
         );
 
+        // 7. Player one requests a rematch.
+        Message rematchOne =
+            makeRequest(MessageType::REMATCH, 500);
+
+        playerOne.sendMessage(rematchOne);
+
+        const Message waitingResponse = receiveExpectedRequest(
+            playerOne,
+            MessageType::REMATCH,
+            500,
+            "First rematch response"
+        );
+
+        require(
+            waitingResponse.payload.value(
+                "status",
+                std::string{}
+            ) == "waiting",
+            "First rematch request should be waiting"
+        );
+
+        // Both players receive the unsolicited waiting notification.
+        const Message waitingNotificationOne =
+            receiveExpectedRequest(
+                playerOne,
+                MessageType::REMATCH,
+                0,
+                "Player one rematch notification"
+            );
+
+        const Message waitingNotificationTwo =
+            receiveExpectedRequest(
+                playerTwo,
+                MessageType::REMATCH,
+                0,
+                "Player two rematch notification"
+            );
+
+        require(
+            waitingNotificationOne.payload.value(
+                "status",
+                std::string{}
+            ) == "waiting",
+            "Player one received an invalid rematch notification"
+        );
+
+        require(
+            waitingNotificationTwo.payload.value(
+                "status",
+                std::string{}
+            ) == "waiting",
+            "Player two received an invalid rematch notification"
+        );
+
+        require(
+            waitingNotificationOne.payload.at("player_id")
+                .get<std::uint64_t>() == playerOneId,
+            "Rematch notification contains the wrong requesting player"
+        );
+
+        std::cout
+            << "First rematch request accepted; waiting notification verified.\n";
+
+        // 8. Player two also requests a rematch.
+        Message rematchTwo =
+            makeRequest(MessageType::REMATCH, 501);
+
+        playerTwo.sendMessage(rematchTwo);
+
+        const Message startedResponse = receiveExpectedRequest(
+            playerTwo,
+            MessageType::REMATCH,
+            501,
+            "Second rematch response"
+        );
+
+        require(
+            startedResponse.payload.value(
+                "status",
+                std::string{}
+            ) == "started",
+            "Second rematch request did not start the game"
+        );
+
+        // 9. Both players must receive the new GAME_START.
+        const Message rematchStartOne = receiveExpected(
+            playerOne,
+            MessageType::GAME_START,
+            "Player one rematch GAME_START"
+        );
+
+        const Message rematchStartTwo = receiveExpected(
+            playerTwo,
+            MessageType::GAME_START,
+            "Player two rematch GAME_START"
+        );
+
+        verifyGameStart(
+            rematchStartOne,
+            rematchStartTwo,
+            playerOneId,
+            playerTwoId
+        );
+
+        const std::uint64_t rematchStartingPlayerId =
+            rematchStartOne.payload.at("current_player_id")
+                .get<std::uint64_t>();
+
+        require(
+            rematchStartingPlayerId != originalStartingPlayerId,
+            "Rematch did not rotate the starting player"
+        );
+
+        std::cout
+            << "Rematch started successfully.\n"
+            << "  Starting player rotated from "
+            << originalStartingPlayerId
+            << " to " << rematchStartingPlayerId << ".\n";
+
+        // 10. Verify that the new game accepts a move.
+        TcpConnection& rematchActivePlayer =
+            rematchStartingPlayerId == playerOneId
+                ? playerOne
+                : playerTwo;
+
+        Message rematchMove =
+            makeRequest(MessageType::MAKE_MOVE, 600);
+
+        rematchMove.payload = {{"number", 1}};
+        rematchActivePlayer.sendMessage(rematchMove);
+
+        const Message rematchMoveResult = receiveExpectedRequest(
+            rematchActivePlayer,
+            MessageType::MOVE_RESULT,
+            600,
+            "First rematch move"
+        );
+
+        require(
+            rematchMoveResult.payload.value(
+                "status",
+                std::string{}
+            ) == "success",
+            "First move in the rematch was rejected"
+        );
+
+        require(
+            rematchMoveResult.payload.at("called_number").get<int>() == 1,
+            "Rematch MOVE_RESULT contains the wrong number"
+        );
+
+        const Message rematchStateOne = receiveExpected(
+            playerOne,
+            MessageType::GAME_STATE,
+            "Player one rematch game state"
+        );
+
+        const Message rematchStateTwo = receiveExpected(
+            playerTwo,
+            MessageType::GAME_STATE,
+            "Player two rematch game state"
+        );
+
+        require(
+            rematchStateOne.payload.at("number_history").size() == 1 &&
+                rematchStateTwo.payload.at("number_history").size() == 1,
+            "Rematch did not start with a fresh number history"
+        );
+
+        require(
+            rematchStateOne.payload.at("number_history") ==
+                rematchStateTwo.payload.at("number_history"),
+            "Rematch game states are not synchronized"
+        );
+
+        require(
+            rematchStateOne.payload.at("called_number").get<int>() == 1 &&
+                rematchStateTwo.payload.at("called_number").get<int>() == 1,
+            "Rematch game state contains the wrong called number"
+        );
+
+        require(
+            !rematchStateOne.payload.at("game_over").get<bool>() &&
+                !rematchStateTwo.payload.at("game_over").get<bool>(),
+            "Rematch unexpectedly ended after its first move"
+        );
+
+        std::cout
+            << "First move in the rematch completed successfully.\n";
+
+        // 11. Disconnect both clients and stop the server.
         playerOne.close();
         playerTwo.close();
 
@@ -485,8 +714,11 @@ void runAutomatedMultiplayerTest() {
             << "  - Turn rotation was verified\n"
             << "  - Game states were synchronized\n"
             << "  - Winner/tie notification was verified\n"
+            << "  - First rematch request and waiting notification\n"
+            << "  - Second rematch request and game restart\n"
+            << "  - Fresh rematch boards and starting-player rotation\n"
+            << "  - First move in the rematch\n"
             << "  - Server shutdown completed\n";
-
     }
     catch (...) {
         server.stop();
