@@ -73,7 +73,8 @@ std::mutex& TerminalInput::outputMutex() {
 std::optional<std::string> TerminalInput::readLine(
     const std::string& prompt,
     const std::function<InputState()>& getInputState,
-    const std::function<std::vector<std::string>()>& takeNotifications
+    const std::function<std::vector<std::string>()>& takeNotifications,
+    bool allowText
 ) {
     TerminalMode terminalMode;
 
@@ -88,12 +89,16 @@ std::optional<std::string> TerminalInput::readLine(
 
         const auto notifications = takeNotifications
             ? takeNotifications() : std::vector<std::string>{};
+
         if (!notifications.empty()) {
             std::lock_guard<std::mutex> lock(outputMutex());
+
             std::cout << '\n';
+
             for (const auto& notification : notifications) {
                 std::cout << notification << '\n';
             }
+
             if (state == InputState::ENABLED) {
                 std::cout << prompt << input << std::flush;
                 promptDisplayed = true;
@@ -206,7 +211,12 @@ std::optional<std::string> TerminalInput::readLine(
             continue;
         }
 
-        if (character >= '0' && character <= '9') {
+        const bool acceptedCharacter =
+            allowText
+                ? character >= 32 && character <= 126
+                : character >= '0' && character <= '9';
+
+        if (acceptedCharacter) {
             input += character;
 
             std::lock_guard<std::mutex> lock(outputMutex());

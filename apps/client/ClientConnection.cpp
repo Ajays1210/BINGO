@@ -2,6 +2,7 @@
 
 #include "ClientInput.h"
 #include "ClientRequests.h"
+#include "bingo/platform/TerminalInput.h"
 
 #include <chrono>
 #include <csignal>
@@ -21,48 +22,12 @@ ConnectionStartResult ClientConnection::start(
     char* argv[],
     const std::shared_ptr<ClientMessageQueue>& messages
 ) {
-    std::string playerName;
-
-    std::cout << "Enter your player name: ";
-    std::getline(std::cin, playerName);
-
-    if (playerName.empty()) {
-        throw std::runtime_error("Player name cannot be empty");
-    }
-
-    if (playerName.size() >
-        bingo::protocol::Message::MAX_PLAYER_NAME_LENGTH) {
-        std::cerr << "Player name cannot exceed "
-                  << bingo::protocol::Message::MAX_PLAYER_NAME_LENGTH
-                  << " characters.\n";
-        return {false, 1, 0};
-    }
-
-    std::cout << "\nConnecting to BINGO Server...\n";
-
-    std::string serverAddress;
-
     if (argc > 2) {
         std::cerr << "Usage: bingo_client [SERVER_IP]\n";
         return {false, 1, 0};
     }
 
-    if (argc == 2) {
-        serverAddress = argv[1];
-    } else {
-        std::cout << "\nEnter BINGO Server IP address";
-        std::cout << " (press Enter for localhost): ";
-        std::getline(std::cin, serverAddress);
-
-        if (serverAddress.empty()) {
-            serverAddress = "127.0.0.1";
-        }
-    }
-
-    std::cout << "\nConnecting to BINGO Server at "
-              << serverAddress << ":4000...\n";
-
-    // Handle Ctrl+C and termination requests on the I/O thread.
+    // Start signal handling before requesting any terminal input.
     const std::weak_ptr<ClientMessageQueue> weakMessages = messages;
 
     signals.async_wait(
@@ -100,6 +65,78 @@ ConnectionStartResult ClientConnection::start(
 
     asyncStarted = true;
 
+    const auto getStartupInputState = [&]() {
+        std::lock_guard<std::mutex> lock(messages->mutex);
+
+        return messages->stopped
+            ? bingo::platform::InputState::STOP
+            : bingo::platform::InputState::ENABLED;
+    };
+
+    bingo::platform::TerminalInput terminalInput;
+
+    const auto playerNameInput = terminalInput.readLine(
+        "Enter your player name: ",
+        getStartupInputState,
+        {},
+        true
+    );
+
+    if (!playerNameInput.has_value()) {
+        return {false, 130, 0};
+    }
+
+    const std::string playerName = *playerNameInput;
+
+    if (playerName.empty()) {
+        throw std::runtime_error("Player name cannot be empty");
+    }
+
+    if (playerName.size() >
+        bingo::protocol::Message::MAX_PLAYER_NAME_LENGTH) {
+        std::cerr << "Player name cannot exceed "
+                  << bingo::protocol::Message::MAX_PLAYER_NAME_LENGTH
+                  << " characters.\n";
+        return {false, 1, 0};
+    }
+
+    std::cout << "\nConnecting to BINGO Server...\n";
+
+    std::string serverAddress;
+
+    if (argc == 2) {
+        serverAddress = argv[1];
+    } else {
+        const auto serverAddressInput = terminalInput.readLine(
+            "\nEnter BINGO Server IP address "
+            "(press Enter for localhost): ",
+            getStartupInputState,
+            {},
+            true
+        );
+
+        if (!serverAddressInput.has_value()) {
+            return {false, 130, 0};
+        }
+
+        serverAddress = *serverAddressInput;
+
+        if (serverAddress.empty()) {
+            serverAddress = "127.0.0.1";
+        }
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(messages->mutex);
+
+        if (messages->stopped) {
+            return {false, 130, 0};
+        }
+    }
+
+    std::cout << "\nConnecting to BINGO Server at "
+              << serverAddress << ":4000...\n";
+
     auto connectPromise = std::make_shared<
         std::promise<boost::system::error_code>>();
 
@@ -121,7 +158,23 @@ ConnectionStartResult ClientConnection::start(
     const auto connectError = connectFuture.get();
 
     if (connectError) {
+        {
+            std::lock_guard<std::mutex> lock(messages->mutex);
+
+            if (messages->stopped) {
+                return {false, 130, 0};
+            }
+        }
+
         throw boost::system::system_error(connectError);
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(messages->mutex);
+
+        if (messages->stopped) {
+            return {false, 130, 0};
+        }
     }
 
     std::cout << "Connected to BINGO Server!\n";

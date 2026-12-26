@@ -4,6 +4,7 @@
 #include "ClientGameWorkflow.h"
 #include "ClientRematchWorkflow.h"
 #include "ClientShutdown.h"
+
 #include <iostream>
 #include <memory>
 #include <mutex>
@@ -14,41 +15,69 @@ int runClientApplication(int argc, char* argv[]) {
 
     auto messageQueueOwner = std::make_shared<ClientMessageQueue>();
     auto& messageQueue = *messageQueueOwner;
+
     ClientSession session;
     session.messages = messageQueueOwner;
     session.connection = clientConnection.connection();
 
     auto& inputThread = session.inputThread;
-    try {
 
+    try {
         const auto connectionResult = clientConnection.start(
-            argc, argv, messageQueueOwner);
-        if (!connectionResult.connected) return connectionResult.exitCode;
+            argc, argv, messageQueueOwner
+        );
+
+        if (!connectionResult.connected) {
+            {
+                std::lock_guard<std::mutex> lock(messageQueue.mutex);
+
+                messageQueue.stopped = true;
+                messageQueue.inputAvailable = false;
+            }
+
+            messageQueue.condition.notify_all();
+
+            stopClientNetworking(clientConnection);
+
+            return connectionResult.exitCode;
+        }
+
         const std::uint64_t playerId = connectionResult.playerId;
 
         session.playerId = playerId;
+
         auto& running = session.running;
 
         while (running) {
             const auto roomResult = runRoomWorkflow(session);
-            if (roomResult == RoomWorkflowResult::Exit) break;
+
+            if (roomResult == RoomWorkflowResult::Exit) {
+                break;
+            }
+
             if (roomResult == RoomWorkflowResult::ConnectionStopped) {
-                // Preserve the original room-to-game stop path: gameplay
-                // starts and joins its input thread before shutdown.
                 (void)runGameWorkflow(session);
                 break;
             }
 
             while (running) {
                 const auto gameResult = runGameWorkflow(session);
-                if (gameResult == GameWorkflowResult::ReturnToRoom) break;
+
+                if (gameResult == GameWorkflowResult::ReturnToRoom) {
+                    break;
+                }
+
                 if (gameResult != GameWorkflowResult::ShowRematch) {
                     running = false;
                     break;
                 }
 
                 const auto rematchResult = runRematchWorkflow(session);
-                if (rematchResult == RematchWorkflowResult::ReturnToRoom) break;
+
+                if (rematchResult == RematchWorkflowResult::ReturnToRoom) {
+                    break;
+                }
+
                 if (rematchResult != RematchWorkflowResult::StartGame) {
                     running = false;
                     break;
@@ -67,6 +96,10 @@ int runClientApplication(int argc, char* argv[]) {
 
         stopClientNetworking(clientConnection);
 
+        if (inputThread.joinable()) {
+            inputThread.join();
+        }
+
         std::cout << "\nDisconnected from BINGO Server.\n";
     }
     catch (const std::exception& exception) {
@@ -76,6 +109,7 @@ int runClientApplication(int argc, char* argv[]) {
 
         {
             std::lock_guard<std::mutex> lock(messageQueue.mutex);
+
             messageQueue.stopped = true;
             messageQueue.inputAvailable = false;
         }

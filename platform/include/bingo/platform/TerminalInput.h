@@ -23,7 +23,8 @@ namespace bingo::platform {
             const std::string& prompt,
             const std::function<InputState()>& getInputState,
             const std::function<std::vector<std::string>()>&
-                takeNotifications = {}
+                takeNotifications = {},
+            bool allowText = false
         );
     };
 
