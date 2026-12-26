@@ -34,10 +34,7 @@ void require(bool condition, const std::string& message) {
     }
 }
 
-Message makeRequest(
-    MessageType type,
-    std::uint64_t requestId
-) {
+Message makeRequest(MessageType type, std::uint64_t requestId) {
     Message message;
     message.type = type;
     message.requestId = requestId;
@@ -55,15 +52,11 @@ std::uint64_t connectPlayer(TcpConnection& client) {
     const Message response =
         client.receiveMessage(std::chrono::seconds(2));
 
-    require(
-        response.type == MessageType::CONNECTED,
-        "Server did not accept the test client"
-    );
+    require(response.type == MessageType::CONNECTED,
+            "Server did not accept the test client");
 
-    require(
-        response.requestId == request.requestId,
-        "CONNECTED response has the wrong request ID"
-    );
+    require(response.requestId == request.requestId,
+            "CONNECTED response has the wrong request ID");
 
     return response.payload.at("player_id").get<std::uint64_t>();
 }
@@ -73,116 +66,77 @@ std::vector<InvalidRequestCase> makeInvalidRequests() {
 
     // JOIN_ROOM validation cases.
 
-    Message missingRoomId =
-        makeRequest(MessageType::JOIN_ROOM, 10);
-
     cases.push_back({
         "JOIN_ROOM: missing room_id",
-        std::move(missingRoomId)
+        makeRequest(MessageType::JOIN_ROOM, 10)
     });
 
-    Message stringRoomId =
-        makeRequest(MessageType::JOIN_ROOM, 11);
-
-    stringRoomId.payload = {
-        {"room_id", "1001"}
-    };
+    Message stringRoomId = makeRequest(MessageType::JOIN_ROOM, 11);
+    stringRoomId.payload = {{"room_id", "1001"}};
 
     cases.push_back({
         "JOIN_ROOM: string room_id",
         std::move(stringRoomId)
     });
 
-    Message zeroRoomId =
-        makeRequest(MessageType::JOIN_ROOM, 12);
-
-    zeroRoomId.payload = {
-        {"room_id", 0}
-    };
+    Message zeroRoomId = makeRequest(MessageType::JOIN_ROOM, 12);
+    zeroRoomId.payload = {{"room_id", 0}};
 
     cases.push_back({
         "JOIN_ROOM: zero room_id",
         std::move(zeroRoomId)
     });
 
-    Message negativeRoomId =
-        makeRequest(MessageType::JOIN_ROOM, 13);
-
-    negativeRoomId.payload = {
-        {"room_id", -1}
-    };
+    Message negativeRoomId = makeRequest(MessageType::JOIN_ROOM, 13);
+    negativeRoomId.payload = {{"room_id", -1}};
 
     cases.push_back({
         "JOIN_ROOM: negative room_id",
         std::move(negativeRoomId)
     });
 
-    Message floatingRoomId =
-        makeRequest(MessageType::JOIN_ROOM, 14);
-
-    floatingRoomId.payload = {
-        {"room_id", 1001.5}
-    };
+    Message floatingRoomId = makeRequest(MessageType::JOIN_ROOM, 14);
+    floatingRoomId.payload = {{"room_id", 1001.5}};
 
     cases.push_back({
         "JOIN_ROOM: floating-point room_id",
         std::move(floatingRoomId)
     });
 
-    // MAKE_MOVE validation cases.
-
-    Message missingNumber =
-        makeRequest(MessageType::MAKE_MOVE, 20);
+    // MAKE_MOVE payload validation cases.
 
     cases.push_back({
         "MAKE_MOVE: missing number",
-        std::move(missingNumber)
+        makeRequest(MessageType::MAKE_MOVE, 20)
     });
 
-    Message stringNumber =
-        makeRequest(MessageType::MAKE_MOVE, 21);
-
-    stringNumber.payload = {
-        {"number", "5"}
-    };
+    Message stringNumber = makeRequest(MessageType::MAKE_MOVE, 21);
+    stringNumber.payload = {{"number", "5"}};
 
     cases.push_back({
         "MAKE_MOVE: string number",
         std::move(stringNumber)
     });
 
-    Message floatingNumber =
-        makeRequest(MessageType::MAKE_MOVE, 22);
-
-    floatingNumber.payload = {
-        {"number", 5.5}
-    };
+    Message floatingNumber = makeRequest(MessageType::MAKE_MOVE, 22);
+    floatingNumber.payload = {{"number", 5.5}};
 
     cases.push_back({
         "MAKE_MOVE: floating-point number",
         std::move(floatingNumber)
     });
 
-    Message nullNumber =
-        makeRequest(MessageType::MAKE_MOVE, 23);
-
-    nullNumber.payload = {
-        {"number", nullptr}
-    };
+    Message nullNumber = makeRequest(MessageType::MAKE_MOVE, 23);
+    nullNumber.payload = {{"number", nullptr}};
 
     cases.push_back({
         "MAKE_MOVE: null number",
         std::move(nullNumber)
     });
 
-    Message oversizedNumber =
-        makeRequest(MessageType::MAKE_MOVE, 24);
-
+    Message oversizedNumber = makeRequest(MessageType::MAKE_MOVE, 24);
     oversizedNumber.payload = {
-        {
-            "number",
-            std::numeric_limits<std::uint64_t>::max()
-        }
+        {"number", std::numeric_limits<std::uint64_t>::max()}
     };
 
     cases.push_back({
@@ -190,31 +144,60 @@ std::vector<InvalidRequestCase> makeInvalidRequests() {
         std::move(oversizedNumber)
     });
 
+    // Server-to-client messages must not be accepted as client requests.
+
+    const std::vector<std::pair<std::string, MessageType>> serverMessages = {
+        {"CONNECTED", MessageType::CONNECTED},
+        {"ROOM_CREATED", MessageType::ROOM_CREATED},
+        {"ROOM_JOINED", MessageType::ROOM_JOINED},
+        {"GAME_START", MessageType::GAME_START},
+        {"GAME_STATE", MessageType::GAME_STATE},
+        {"MOVE_RESULT", MessageType::MOVE_RESULT},
+        {"PLAYER_DISCONNECTED", MessageType::PLAYER_DISCONNECTED},
+        {"GAME_OVER", MessageType::GAME_OVER},
+        {"ERROR_MESSAGE", MessageType::ERROR_MESSAGE}
+    };
+
+    std::uint64_t requestId = 40;
+
+    for (const auto& [name, type] : serverMessages) {
+        cases.push_back({
+            "Unsupported server message: " + name,
+            makeRequest(type, requestId++)
+        });
+    }
+
     return cases;
+}
+
+void verifyErrorResponse(
+    TcpConnection& client,
+    const Message& request,
+    const std::string& description
+) {
+    client.sendMessage(request);
+
+    const Message response =
+        client.receiveMessage(std::chrono::seconds(2));
+
+    require(response.type == MessageType::ERROR_MESSAGE,
+            description + ": server did not return ERROR_MESSAGE");
+
+    require(response.requestId == request.requestId,
+            description + ": ERROR response has the wrong request ID");
+
+    std::cout << "  PASS: " << description << '\n';
 }
 
 void verifyInvalidRequest(
     TcpConnection& client,
     const InvalidRequestCase& testCase
 ) {
-    client.sendMessage(testCase.message);
-
-    const Message response =
-        client.receiveMessage(std::chrono::seconds(2));
-
-    require(
-        response.type == MessageType::ERROR_MESSAGE,
-        testCase.description +
-            ": server did not return an ERROR response"
+    verifyErrorResponse(
+        client,
+        testCase.message,
+        testCase.description
     );
-
-    require(
-        response.requestId == testCase.message.requestId,
-        testCase.description +
-            ": ERROR response has the wrong request ID"
-    );
-
-    std::cout << "  PASS: " << testCase.description << '\n';
 }
 
 void runRequestValidationTests() {
@@ -252,42 +235,92 @@ void runRequestValidationTests() {
 
         const std::uint64_t playerId = connectPlayer(client);
 
-        require(
-            playerId != 0,
-            "Server assigned an invalid player ID"
-        );
+        require(playerId != 0, "Server assigned an invalid player ID");
 
         const auto testCases = makeInvalidRequests();
 
-        std::cout << "Running malformed client request tests:\n";
+        std::cout << "Running invalid client request tests:\n";
 
         for (const auto& testCase : testCases) {
             verifyInvalidRequest(client, testCase);
         }
 
-        // Verify that invalid requests did not disconnect the client
-        // or prevent it from making a valid request.
-        Message createRoom =
-            makeRequest(MessageType::CREATE_ROOM, 30);
+        // The client is not in a room yet. These requests must be rejected.
+
+        Message earlyReady = makeRequest(MessageType::PLAYER_READY, 70);
+
+        verifyErrorResponse(
+            client,
+            earlyReady,
+            "PLAYER_READY before joining a room"
+        );
+
+        Message earlyMove = makeRequest(MessageType::MAKE_MOVE, 71);
+        earlyMove.payload = {{"number", 1}};
+
+        verifyErrorResponse(
+            client,
+            earlyMove,
+            "MAKE_MOVE before a game starts"
+        );
+
+        Message earlyRematch = makeRequest(MessageType::REMATCH, 72);
+
+        verifyErrorResponse(
+            client,
+            earlyRematch,
+            "REMATCH before a game is over"
+        );
+
+        // A valid room creation must still work after all previous errors.
+
+        Message createRoom = makeRequest(MessageType::CREATE_ROOM, 80);
 
         client.sendMessage(createRoom);
 
         const Message roomResponse =
             client.receiveMessage(std::chrono::seconds(2));
 
-        require(
-            roomResponse.type == MessageType::ROOM_CREATED,
-            "Client could not create a room after invalid requests"
+        require(roomResponse.type == MessageType::ROOM_CREATED,
+                "Valid CREATE_ROOM request failed");
+
+        require(roomResponse.requestId == createRoom.requestId,
+                "ROOM_CREATED response has the wrong request ID");
+
+        std::cout << "  PASS: Valid CREATE_ROOM request succeeded\n";
+
+        // A player cannot create a second room while already in one.
+
+        Message duplicateRoom = makeRequest(MessageType::CREATE_ROOM, 81);
+
+        verifyErrorResponse(
+            client,
+            duplicateRoom,
+            "Duplicate CREATE_ROOM request"
         );
 
-        require(
-            roomResponse.requestId == createRoom.requestId,
-            "ROOM_CREATED response has the wrong request ID"
+        // The first room has only one player, so readiness must fail.
+
+        Message incompleteReady = makeRequest(MessageType::PLAYER_READY, 82);
+
+        verifyErrorResponse(
+            client,
+            incompleteReady,
+            "PLAYER_READY while room is not full"
         );
 
-        std::cout
-            << "  PASS: Client remained connected after invalid requests\n"
-            << "  PASS: Valid CREATE_ROOM request succeeded afterwards\n";
+        // Confirm that the connection is still usable after all rejections.
+
+        Message duplicateRoomCheck = makeRequest(
+            MessageType::CREATE_ROOM,
+            83
+        );
+
+        verifyErrorResponse(
+            client,
+            duplicateRoomCheck,
+            "Client remains connected after invalid requests"
+        );
 
         client.close();
 
@@ -307,8 +340,7 @@ void runRequestValidationTests() {
             std::rethrow_exception(serverException);
         }
 
-        std::cout
-            << "All client request validation tests passed.\n";
+        std::cout << "\nAll client request validation tests passed.\n";
     }
     catch (...) {
         server.stop();
