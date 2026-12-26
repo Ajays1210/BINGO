@@ -193,6 +193,15 @@ target_link_libraries(bingo_server_integration_tests PRIVATE
         bingo_network
 )
 
+# Server shutdown edge-case tests
+add_executable(bingo_server_shutdown_edge_case_tests
+        tests/ServerShutdownEdgeCaseTests.cpp
+)
+
+target_link_libraries(bingo_server_shutdown_edge_case_tests PRIVATE
+        bingo_network
+)
+
 # Automated TCP multiplayer integration suites
 foreach(suite IN ITEMS
         Gameplay
@@ -292,6 +301,10 @@ add_test(NAME ServerIntegrationTests
         COMMAND bingo_server_integration_tests
 )
 
+add_test(NAME ServerShutdownEdgeCaseTests
+        COMMAND bingo_server_shutdown_edge_case_tests
+)
+
 add_test(NAME HandshakeValidationTests
         COMMAND bingo_handshake_validation_tests
 )
@@ -353,6 +366,10 @@ set_tests_properties(ServerIntegrationTests PROPERTIES
         TIMEOUT 30
 )
 
+set_tests_properties(ServerShutdownEdgeCaseTests PROPERTIES
+        TIMEOUT 15
+)
+
 set_tests_properties(HandshakeValidationTests PROPERTIES
         TIMEOUT 15
 )
@@ -392,6 +409,7 @@ set_project_options(bingo_game_tests)
 set_project_options(bingo_randomized_game_tests)
 set_project_options(bingo_tcp_connection_tests)
 set_project_options(bingo_server_integration_tests)
+set_project_options(bingo_server_shutdown_edge_case_tests)
 set_project_options(bingo_handshake_validation_tests)
 set_project_options(bingo_request_validation_tests)
 
