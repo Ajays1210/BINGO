@@ -21,8 +21,8 @@ The project supports both Linux and Windows through a shared codebase, with plat
 - Horizontal, vertical and diagonal line detection.
 - Rematch support.
 - Player disconnect detection and room cleanup.
-- Asynchronous TCP networking.
-- Automated unit and integration tests.
+- Automated unit, integration and multiplayer tests.
+- Cross-platform continuous integration using GitHub Actions.
 
 ## Technologies Used
 
@@ -32,51 +32,61 @@ The project supports both Linux and Windows through a shared codebase, with plat
 - **nlohmann/json** – JSON serialization.
 - **Threads** – Concurrent client handling.
 - **Git and GitHub** – Version control.
+- **GitHub Actions** – Automated cross-platform builds and tests.
 
 ## Project Structure
 
 ```text
 BINGO/
+├── .github/
+│   └── workflows/
+│       └── ci.yml                       # Linux and Windows CI workflow
 ├── apps/
 │   ├── client/
-│   │   ├── main.cpp                    # Client entry point
-│   │   ├── ClientApplication.*         # Application coordination
-│   │   ├── ClientConnection.*          # Startup and CONNECT handshake
-│   │   ├── ClientRoomWorkflow.*        # Room menu and room operations
-│   │   ├── ClientGameWorkflow.*        # Gameplay and move handling
-│   │   ├── ClientRematchWorkflow.*     # Rematch flow
-│   │   ├── ClientShutdown.*            # Input, receiver and connection shutdown
-│   │   ├── ClientInput.*               # Keyboard/menu input
-│   │   ├── ClientRequests.*            # Request/response waits and sends
-│   │   ├── ClientReceiver.*            # Async receive and message processing
-│   │   ├── ClientSession.h             # Shared workflow/session state
-│   │   ├── ClientState.h               # Shared message queue state
-│   │   └── TerminalRendering.*         # Terminal and board rendering
+│   │   ├── main.cpp                     # Client entry point
+│   │   ├── ClientApplication.*          # Application coordination
+│   │   ├── ClientConnection.*           # Connection and handshake
+│   │   ├── ClientRoomWorkflow.*         # Room operations
+│   │   ├── ClientGameWorkflow.*         # Gameplay and move handling
+│   │   ├── ClientRematchWorkflow.*      # Rematch flow
+│   │   ├── ClientShutdown.*             # Client shutdown
+│   │   ├── ClientInput.*                # Keyboard and menu input
+│   │   ├── ClientRequests.*             # Request/response handling
+│   │   ├── ClientReceiver.*             # Asynchronous message receiving
+│   │   ├── ClientSession.h              # Shared session state
+│   │   ├── ClientState.h                # Message queue state
+│   │   └── TerminalRendering.*          # Terminal and board rendering
 │   └── server/
-│       └── main.cpp                    # Server entry point
+│       └── main.cpp                     # Server entry point
 ├── common/
 │   ├── include/bingo/
-│   │   ├── network/TcpConnection.h
-│   │   └── protocol/                   # Message types, messages and frames
+│   │   ├── network/
+│   │   └── protocol/
 │   └── src/
-│       ├── network/TcpConnection.cpp  # Sync/async TCP operations and shutdown
-│       └── protocol/                   # JSON message and frame implementation
+│       ├── network/
+│       └── protocol/
 ├── server/
-│   ├── include/bingo/server/           # TcpServer, Room, RoomManager and Game APIs
+│   ├── include/bingo/server/
 │   └── src/
-│       ├── TcpServer.cpp               # Listener and server lifecycle
-│       ├── TcpServerClient.cpp         # CONNECT handshake and request loop
-│       ├── TcpServerRequests.cpp       # Request dispatch
-│       ├── TcpServerRoomRequests.cpp   # Room creation, joining and ready
-│       ├── TcpServerGameRequests.cpp   # Moves and game broadcasts
-│       ├── TcpServerRematch.cpp        # Rematch coordination
-│       ├── TcpServerDisconnect.cpp     # Disconnect notification and cleanup
-│       ├── TcpServerMessaging.cpp      # Session-serialized sends
-│       ├── Game.cpp                    # Server-authoritative game rules
-│       ├── Room.cpp                    # Room state and rules
-│       └── RoomManager.cpp             # Room registry
-├── platform/                           # Linux and Windows terminal input
-├── tests/                              # Six CTest suites
+│       ├── TcpServer.cpp
+│       ├── TcpServerClient.cpp
+│       ├── TcpServerRequests.cpp
+│       ├── TcpServerRoomRequests.cpp
+│       ├── TcpServerGameRequests.cpp
+│       ├── TcpServerRematch.cpp
+│       ├── TcpServerDisconnect.cpp
+│       ├── TcpServerMessaging.cpp
+│       ├── Game.cpp
+│       ├── Room.cpp
+│       └── RoomManager.cpp
+├── platform/
+│   ├── include/
+│   └── src/
+│       ├── linux/
+│       └── windows/
+├── tests/
+│   ├── multiplayer/
+│   └── ...                              # Automated test suites
 ├── CMakeLists.txt
 └── README.md
 ```
@@ -136,7 +146,7 @@ cmake -S . -B build
 cmake --build build --parallel
 ```
 
-The executables are generated in the `bin` directory inside the configured CMake build directory.
+The executables are generated inside the configured CMake build directory.
 
 Main executables:
 
@@ -177,11 +187,7 @@ Windows:
 .\build\bin\bingo_client.exe
 ```
 
-The client asks for the server IP address:
-
-```text
-Enter BINGO Server IP address (press Enter for localhost):
-```
+The client asks for the server IP address.
 
 - For a game on the same machine, press Enter to use `127.0.0.1`.
 - For LAN multiplayer, enter the local IP address of the server machine.
@@ -216,17 +222,19 @@ Players can request a rematch after a game ends.
 
 ## Architecture
 
-The client entry point starts the application coordinator, which delegates connection setup, room, game, rematch, and shutdown workflows to focused modules. Input, request handling, asynchronous receiving, shared queue state, and terminal rendering have separate components.
+The client entry point starts the application coordinator, which delegates connection setup, room, game, rematch and shutdown workflows to focused modules. Input, request handling, asynchronous receiving, shared queue state and terminal rendering have separate components.
 
-The server entry point starts `TcpServer`. The server keeps shared registries and lifecycle state, while dedicated implementation files handle client handshakes, request dispatch, room requests, game moves, rematches, disconnect cleanup, and session messaging. `RoomManager`, `Room`, and `Game` own room and game behavior. The common networking component provides synchronous and asynchronous TCP operations; protocol components define JSON messages and TCP framing. Platform-specific terminal input is selected by CMake.
+The server entry point starts `TcpServer`. Dedicated implementation files handle client handshakes, request dispatch, room requests, game moves, rematches, disconnect cleanup and session messaging.
+
+`RoomManager`, `Room` and `Game` handle room management and game behavior. The common networking component provides TCP operations, while protocol components define JSON messages and TCP framing.
+
+Platform-specific terminal input is selected by CMake.
 
 The server is authoritative: clients send requests, while the server validates moves and maintains the official game state.
 
 ## Testing
 
-The project includes ten automated test suites, including protocol and frame
-validation, room and game rules, randomized gameplay, request and handshake
-validation, and real TCP server/client integration.
+The project includes **18 automated CTest suites** covering protocol handling, game rules, TCP networking, server integration, multiplayer workflows, concurrency and client notification handling.
 
 Run all tests after building:
 
@@ -234,9 +242,9 @@ Run all tests after building:
 ctest --test-dir build --output-on-failure
 ```
 
-Test coverage:
+### Test Coverage
 
-| Test suite | Coverage |
+| Test Suite | Coverage |
 |---|---|
 | ProtocolTests | Message serialization and validation |
 | FrameTests | TCP message framing |
@@ -246,33 +254,66 @@ Test coverage:
 | ServerIntegrationTests | Real client-server integration |
 | HandshakeValidationTests | Initial handshake validation |
 | RequestValidationTests | Client request validation |
-| RandomizedGameTests | 1,000 randomized games |
-| AutomatedMultiplayerTests | Two real TCP clients through gameplay and rematch |
+| RandomizedGameTests | Randomized game scenarios |
+| AutomatedGameplayTests | Automated multiplayer gameplay |
+| AutomatedRematchTests | Rematch workflows |
+| AutomatedDisconnectTests | Multiplayer disconnect handling |
+| AutomatedRoomLifecycleTests | Room lifecycle scenarios |
+| AutomatedReadyOrderingTests | Player readiness notification ordering |
+| AutomatedMoveConcurrencyTests | Concurrent move handling |
+| AutomatedMoveDisconnectTests | Move and disconnect synchronization |
+| AutomatedPartialFrameDisconnectTests | Recovery from partial-frame disconnects |
+| ClientNotificationTests | Client notification and workflow reliability |
 
-The server integration test verifies:
+All 18 suites are registered with CTest.
 
-- Two client connections and handshakes.
-- Room creation and joining.
-- Player readiness and game start.
-- Move acceptance and game-state broadcasting.
-- Opponent disconnect notification.
-- Server shutdown.
+The tests include real TCP client-server interactions and automated scenarios designed to exercise important multiplayer and concurrency behavior.
 
-All ten suites are registered with CTest. Run the same configure, build, and CTest commands in the Windows toolchain to verify a local Windows build.
+## Continuous Integration
+
+The project uses **GitHub Actions** to automatically build and test the code on both Linux and Windows.
+
+The workflow is located at:
+
+```text
+.github/workflows/ci.yml
+```
+
+It runs on:
+
+- Pushes to the `v.2` branch.
+- Pull requests targeting the `v.2` branch.
+- Manual workflow dispatch.
+
+The workflow performs:
+
+1. Repository checkout.
+2. Dependency installation.
+3. CMake configuration.
+4. Project compilation.
+5. Execution of all CTest suites.
+
+View the workflow results:
+
+[GitHub Actions – BINGO CI](https://github.com/Ajays1210/BINGO/actions)
 
 ## Development Status
 
-Implemented and verified:
+Implemented:
 
 - Core two-player multiplayer gameplay.
-- Linux and Windows builds.
+- Linux and Windows support.
 - TCP client-server communication.
+- JSON-based message protocol and TCP framing.
 - Room creation and joining.
-- Ready system and turn handling.
+- Player readiness and turn handling.
+- Server-authoritative game logic.
 - Rematch support.
-- Player disconnection and server-side cleanup.
-- Automated unit and integration tests.
-- Linux-to-Windows LAN connection.
+- Player disconnection detection and cleanup.
+- Automated unit, integration and multiplayer tests.
+- Concurrency-focused automated tests.
+- Client notification handling.
+- Cross-platform GitHub Actions CI.
 
 ### Future Improvements
 
