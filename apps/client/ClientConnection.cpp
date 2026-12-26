@@ -4,6 +4,7 @@
 #include "ClientRequests.h"
 
 #include <chrono>
+#include <csignal>
 #include <future>
 #include <iostream>
 #include <stdexcept>
@@ -11,12 +12,15 @@
 
 ClientConnection::ClientConnection()
     : tcpConnection(
-          std::make_shared<bingo::network::TcpConnection>(ioContext)) {
+          std::make_shared<bingo::network::TcpConnection>(ioContext)),
+      signals(ioContext, SIGINT, SIGTERM) {
 }
 
 ConnectionStartResult ClientConnection::start(
-    int argc, char* argv[],
-    const std::shared_ptr<ClientMessageQueue>& messages) {
+    int argc,
+    char* argv[],
+    const std::shared_ptr<ClientMessageQueue>& messages
+) {
     std::string playerName;
 
     std::cout << "Enter your player name: ";
@@ -37,6 +41,7 @@ ConnectionStartResult ClientConnection::start(
     std::cout << "\nConnecting to BINGO Server...\n";
 
     std::string serverAddress;
+
     if (argc > 2) {
         std::cerr << "Usage: bingo_client [SERVER_IP]\n";
         return {false, 1, 0};
@@ -48,36 +53,87 @@ ConnectionStartResult ClientConnection::start(
         std::cout << "\nEnter BINGO Server IP address";
         std::cout << " (press Enter for localhost): ";
         std::getline(std::cin, serverAddress);
-        if (serverAddress.empty()) serverAddress = "127.0.0.1";
+
+        if (serverAddress.empty()) {
+            serverAddress = "127.0.0.1";
+        }
     }
 
     std::cout << "\nConnecting to BINGO Server at "
               << serverAddress << ":4000...\n";
 
+    // Handle Ctrl+C and termination requests on the I/O thread.
+    const std::weak_ptr<ClientMessageQueue> weakMessages = messages;
+
+    signals.async_wait(
+        [this, weakMessages](
+            const boost::system::error_code& error,
+            int signal
+        ) {
+            if (error) {
+                return;
+            }
+
+            (void)signal;
+
+            if (const auto queue = weakMessages.lock()) {
+                {
+                    std::lock_guard<std::mutex> lock(queue->mutex);
+
+                    queue->stopped = true;
+                    queue->inputAvailable = false;
+                }
+
+                queue->condition.notify_all();
+            }
+
+            // Interrupt pending connection, send, and receive operations.
+            (void)tcpConnection->asyncClose();
+        }
+    );
+
     ioWork.emplace(boost::asio::make_work_guard(ioContext));
-    ioThread = std::thread([this]() { ioContext.run(); });
+
+    ioThread = std::thread([this]() {
+        ioContext.run();
+    });
+
     asyncStarted = true;
 
     auto connectPromise = std::make_shared<
         std::promise<boost::system::error_code>>();
+
     auto connectFuture = connectPromise->get_future();
-    tcpConnection->asyncConnect(serverAddress, 4000,
+
+    tcpConnection->asyncConnect(
+        serverAddress,
+        4000,
         [connectPromise](const boost::system::error_code& error) {
             connectPromise->set_value(error);
-        });
+        }
+    );
+
     if (connectFuture.wait_for(std::chrono::seconds(15)) !=
         std::future_status::ready) {
         throw std::runtime_error("Timed out connecting to BINGO Server");
     }
+
     const auto connectError = connectFuture.get();
-    if (connectError) throw boost::system::system_error(connectError);
+
+    if (connectError) {
+        throw boost::system::system_error(connectError);
+    }
 
     std::cout << "Connected to BINGO Server!\n";
 
     bingo::protocol::Message connectMessage;
+
     connectMessage.type = bingo::protocol::MessageType::CONNECT;
     connectMessage.requestId = 1;
-    connectMessage.payload = {{"player_name", playerName}};
+    connectMessage.payload = {
+        {"player_name", playerName}
+    };
+
     sendAsyncAndWait(tcpConnection, connectMessage);
 
     std::cout << "CONNECT message sent successfully!\n";
@@ -87,17 +143,26 @@ ConnectionStartResult ClientConnection::start(
     startClientReceiveLoop(receiver);
 
     const auto connectResponse = waitForResponse(*messages, 1);
-    if (connectResponse.type != bingo::protocol::MessageType::CONNECTED) {
-        throw std::runtime_error("Server did not send CONNECTED response");
+
+    if (connectResponse.type !=
+        bingo::protocol::MessageType::CONNECTED) {
+        throw std::runtime_error(
+            "Server did not send CONNECTED response"
+        );
     }
 
     const std::uint64_t playerId =
-        connectResponse.payload.at("player_id").get<std::uint64_t>();
+        connectResponse.payload.at("player_id")
+            .get<std::uint64_t>();
+
     std::cout << "\nSuccessfully connected to BINGO Server!\n";
     std::cout << "Player ID: " << playerId << '\n';
+
     std::cout << "Player name: "
               << connectResponse.payload.at("player_name")
-                     .get<std::string>() << '\n';
+                     .get<std::string>()
+              << '\n';
+
     return {true, 0, playerId};
 }
 

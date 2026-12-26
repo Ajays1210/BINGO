@@ -6,6 +6,7 @@
 #include "bingo/network/TcpConnection.h"
 
 #include <boost/asio.hpp>
+
 #include <memory>
 #include <optional>
 #include <thread>
@@ -22,20 +23,29 @@ public:
         boost::asio::io_context::executor_type>;
 
     ClientConnection();
-    ConnectionStartResult start(
-        int argc, char* argv[],
-        const std::shared_ptr<ClientMessageQueue>& messages);
 
-    const std::shared_ptr<bingo::network::TcpConnection>& connection() const;
+    ConnectionStartResult start(
+        int argc,
+        char* argv[],
+        const std::shared_ptr<ClientMessageQueue>& messages
+    );
+
+    const std::shared_ptr<bingo::network::TcpConnection>&
+    connection() const;
 
 private:
     friend void stopClientNetworking(ClientConnection& clientConnection);
 
     boost::asio::io_context ioContext;
+
     std::shared_ptr<bingo::network::TcpConnection> tcpConnection;
+    boost::asio::signal_set signals;
+
     std::optional<IoWork> ioWork;
     std::thread ioThread;
+
     bool asyncStarted = false;
+
     std::shared_ptr<ClientReceiveLoop> receiver;
 };
 
