@@ -11,8 +11,11 @@
 
 struct ClientMessageQueue {
     std::deque<bingo::protocol::Message> messages;
+    std::deque<std::string> terminalNotifications;
+
     std::mutex mutex;
     std::condition_variable condition;
+
     bool gameStarted = false;
     bool gameOver = false;
     bool gameOverMessageReceived = false;
@@ -20,8 +23,10 @@ struct ClientMessageQueue {
     bool stopped = false;
     bool movePending = false;
     bool inputAvailable = false;
+
     std::string inputValue;
     std::string inputError;
+
     std::uint64_t currentPlayerId = 0;
     std::uint64_t stateVersion = 0;
 };

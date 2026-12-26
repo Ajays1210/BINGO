@@ -1,10 +1,16 @@
+
 #include "ClientReceiver.h"
 #include "TerminalRendering.h"
 #include "bingo/platform/TerminalInput.h"
+
 #include <boost/asio.hpp>
+
 #include <iostream>
 #include <utility>
-class ClientReceiveLoop : public std::enable_shared_from_this<ClientReceiveLoop> {
+
+class ClientReceiveLoop
+    : public std::enable_shared_from_this<ClientReceiveLoop> {
+
 private:
     std::shared_ptr<bingo::network::TcpConnection> connection;
     std::shared_ptr<ClientMessageQueue> state;
@@ -13,11 +19,14 @@ private:
         if (report) {
             try {
                 std::lock_guard<std::mutex> outputLock(
-                    bingo::platform::TerminalInput::outputMutex());
+                    bingo::platform::TerminalInput::outputMutex()
+                );
+
                 std::cerr << "\nConnection receiver stopped: "
                           << (errorMessage ? errorMessage : "unknown error")
                           << '\n';
-            } catch (...) {
+            }
+            catch (...) {
             }
         }
 
@@ -25,6 +34,7 @@ private:
             std::lock_guard<std::mutex> lock(state->mutex);
             state->stopped = true;
         }
+
         state->condition.notify_all();
     }
 
@@ -32,55 +42,74 @@ private:
         try {
             {
                 std::lock_guard<std::mutex> lock(state->mutex);
-                if (state->stopped) return;
+
+                if (state->stopped) {
+                    return;
+                }
             }
 
             auto self = shared_from_this();
+
             connection->asyncReceiveMessage(
-                [self](const boost::system::error_code& error,
-                       bingo::protocol::Message message) mutable {
+                [self](
+                    const boost::system::error_code& error,
+                    bingo::protocol::Message message
+                ) mutable {
+
                     if (error) {
                         const bool report =
                             error != boost::asio::error::operation_aborted;
+
                         if (report) {
                             try {
                                 const auto text = error.message();
                                 self->fail(text.c_str(), true);
-                            } catch (...) {
+                            }
+                            catch (...) {
                                 self->fail("receive failed", true);
                             }
-                        } else {
+                        }
+                        else {
                             self->fail(nullptr, false);
                         }
+
                         return;
                     }
 
                     self->processMessage(std::move(message));
                     self->scheduleNext();
-                });
-        } catch (const std::exception& exception) {
+                }
+            );
+        }
+        catch (const std::exception& exception) {
             fail(exception.what(), true);
-        } catch (...) {
+        }
+        catch (...) {
             fail("failed to schedule asynchronous receive", true);
         }
     }
 
     void processMessage(bingo::protocol::Message message) {
         auto& messageQueue = *state;
+
         try {
             if (message.requestId == 0) {
 
                 if (message.type ==
                     bingo::protocol::MessageType::PLAYER_READY) {
 
-                    std::lock_guard<std::mutex> outputLock(
-                    bingo::platform::TerminalInput::outputMutex()
-                    );
+                    const std::string playerName =
+                        message.payload.at("player_name").get<std::string>();
 
-                    std::cout << "\nPlayer "
-                              << message.payload.at("player_name")
-                                     .get<std::string>()
-                              << " is ready!\n";
+                    {
+                        std::lock_guard<std::mutex> lock(messageQueue.mutex);
+
+                        messageQueue.terminalNotifications.push_back(
+                            "Player " + playerName + " is ready!"
+                        );
+                    }
+
+                    messageQueue.condition.notify_all();
                 }
 
                 else if (message.type ==
@@ -95,9 +124,14 @@ private:
                             bingo::platform::TerminalInput::outputMutex()
                         );
 
-                        std::cout << "\n=====================================\n";
-                        std::cout << "          BINGO GAME STARTED!\n";
-                        std::cout << "=====================================\n";
+                        std::cout
+                            << "\n=====================================\n";
+
+                        std::cout
+                            << "          BINGO GAME STARTED!\n";
+
+                        std::cout
+                            << "=====================================\n";
 
                         const auto& players =
                             message.payload.at("players");
@@ -105,30 +139,34 @@ private:
                         std::cout << "\nPlayers:\n";
 
                         for (const auto& player : players) {
-                            std::cout << "Player "
-                                      << player.at("player_id")
-                                             .get<std::uint64_t>()
-                                      << ": "
-                                      << player.at("player_name")
-                                             .get<std::string>()
-                                      << '\n';
+                            std::cout
+                                << "Player "
+                                << player.at("player_id")
+                                       .get<std::uint64_t>()
+                                << ": "
+                                << player.at("player_name")
+                                       .get<std::string>()
+                                << '\n';
                         }
 
                         const std::uint64_t yourPlayerId =
                             message.payload.at("player_id")
                                 .get<std::uint64_t>();
 
-                        std::cout << "\nYour Player ID: "
-                                  << yourPlayerId << '\n';
+                        std::cout
+                            << "\nYour Player ID: "
+                            << yourPlayerId << '\n';
 
-                        std::cout << "First turn belongs to Player "
-                                  << currentPlayerId << ".\n";
+                        std::cout
+                            << "First turn belongs to Player "
+                            << currentPlayerId << ".\n";
 
                         if (yourPlayerId == currentPlayerId) {
                             std::cout << "You get the first turn!\n";
                         }
                         else {
-                            std::cout << "Waiting for the other player's turn.\n";
+                            std::cout
+                                << "Waiting for the other player's turn.\n";
                         }
 
                         displayBoard(
@@ -137,11 +175,14 @@ private:
                         );
 
                         std::cout << "\nYour board is ready!\n";
-                        std::cout << "=====================================\n";
+
+                        std::cout
+                            << "=====================================\n";
+
                         std::cout.flush();
                     }
 
-                    // Enable the game input only after the complete screen is printed.
+                    // Enable game input only after the complete screen is printed.
                     {
                         std::lock_guard<std::mutex> lock(
                             messageQueue.mutex
@@ -167,7 +208,7 @@ private:
                 }
 
                 else if (message.type ==
-         bingo::protocol::MessageType::GAME_STATE) {
+                         bingo::protocol::MessageType::GAME_STATE) {
 
                     const std::uint64_t callerPlayerId =
                         message.payload.at("caller_player_id")
@@ -195,17 +236,24 @@ private:
                             bingo::platform::TerminalInput::outputMutex()
                         );
 
-                        std::cout << "\n=====================================\n";
-                        std::cout << "          GAME STATE UPDATED\n";
-                        std::cout << "=====================================\n";
+                        std::cout
+                            << "\n=====================================\n";
 
-                        std::cout << "Player "
-                                  << callerPlayerId
-                                  << " called number "
-                                  << calledNumber << ".\n";
+                        std::cout
+                            << "          GAME STATE UPDATED\n";
 
-                        std::cout << "Your completed lines: "
-                                  << completedLines << " / 5\n";
+                        std::cout
+                            << "=====================================\n";
+
+                        std::cout
+                            << "Player "
+                            << callerPlayerId
+                            << " called number "
+                            << calledNumber << ".\n";
+
+                        std::cout
+                            << "Your completed lines: "
+                            << completedLines << " / 5\n";
 
                         displayBoard(
                             message.payload.at("board"),
@@ -213,11 +261,14 @@ private:
                         );
 
                         if (!gameOver) {
-                            std::cout << "Next turn: Player "
-                                      << nextPlayerId << ".\n";
+                            std::cout
+                                << "Next turn: Player "
+                                << nextPlayerId << ".\n";
                         }
 
-                        std::cout << "=====================================\n";
+                        std::cout
+                            << "=====================================\n";
+
                         std::cout.flush();
                     }
 
@@ -234,10 +285,10 @@ private:
                     }
 
                     messageQueue.condition.notify_all();
-         }
+                }
 
                 else if (message.type ==
-         bingo::protocol::MessageType::GAME_OVER) {
+                         bingo::protocol::MessageType::GAME_OVER) {
 
                     {
                         std::lock_guard<std::mutex> lock(
@@ -259,25 +310,38 @@ private:
                             bingo::platform::TerminalInput::outputMutex()
                         );
 
-                        std::cout << "\n=====================================\n";
-                        std::cout << "              GAME OVER\n";
-                        std::cout << "=====================================\n";
+                        std::cout
+                            << "\n=====================================\n";
+
+                        std::cout
+                            << "              GAME OVER\n";
+
+                        std::cout
+                            << "=====================================\n";
 
                         if (tie) {
-                            std::cout << "The game ended in a TIE!\n";
+                            std::cout
+                                << "The game ended in a TIE!\n";
                         }
-                        else if (!message.payload.at("winner_id").is_null()) {
+                        else if (
+                            !message.payload.at("winner_id").is_null()
+                        ) {
                             const std::uint64_t winnerId =
                                 message.payload.at("winner_id")
                                     .get<std::uint64_t>();
 
-                            std::cout << "Congratulations!\n";
-                            std::cout << "Player "
-                                      << winnerId
-                                      << " wins the game!\n";
+                            std::cout
+                                << "Congratulations!\n";
+
+                            std::cout
+                                << "Player "
+                                << winnerId
+                                << " wins the game!\n";
                         }
 
-                        std::cout << "=====================================\n";
+                        std::cout
+                            << "=====================================\n";
+
                         std::cout.flush();
                     }
 
@@ -293,7 +357,6 @@ private:
                     messageQueue.condition.notify_all();
                 }
 
-
                 else if (message.type ==
                          bingo::protocol::MessageType::PLAYER_DISCONNECTED) {
 
@@ -303,22 +366,34 @@ private:
                             bingo::platform::TerminalInput::outputMutex()
                         );
 
-                        std::cout << "\n=====================================\n";
-                        std::cout << "       OPPONENT DISCONNECTED\n";
-                        std::cout << "=====================================\n";
+                        std::cout
+                            << "\n=====================================\n";
 
-                        if (message.payload.contains("message") &&
-                            message.payload.at("message").is_string()) {
+                        std::cout
+                            << "       OPPONENT DISCONNECTED\n";
 
-                            std::cout << message.payload.at("message")
-                                             .get<std::string>() << '\n';
-                            }
+                        std::cout
+                            << "=====================================\n";
+
+                        if (
+                            message.payload.contains("message") &&
+                            message.payload.at("message").is_string()
+                        ) {
+                            std::cout
+                                << message.payload.at("message")
+                                       .get<std::string>()
+                                << '\n';
+                        }
                         else {
-                            std::cout << "The other player disconnected.\n";
+                            std::cout
+                                << "The other player disconnected.\n";
                         }
 
-                        std::cout << "The game session has ended.\n";
-                        std::cout << "=====================================\n";
+                        std::cout
+                            << "The game session has ended.\n";
+
+                        std::cout
+                            << "=====================================\n";
 
                         std::cout.flush();
                     }
@@ -337,22 +412,26 @@ private:
 
                     // Step 3: Wake up the main thread.
                     messageQueue.condition.notify_all();
-                         }
+                }
 
                 else if (message.type ==
                          bingo::protocol::MessageType::REMATCH) {
 
                     const std::string status =
-                        message.payload.at("status")
-                            .get<std::string>();
-
-                    std::lock_guard<std::mutex> outputLock(
-                        bingo::platform::TerminalInput::outputMutex()
-                    );
+                        message.payload.at("status").get<std::string>();
 
                     if (status == "waiting") {
-                        std::cout
-                            << "\nA rematch has been requested!\n";
+                        {
+                            std::lock_guard<std::mutex> lock(
+                                messageQueue.mutex
+                            );
+
+                            messageQueue.terminalNotifications.push_back(
+                                "A rematch has been requested!"
+                            );
+                        }
+
+                        messageQueue.condition.notify_all();
                     }
                 }
 
@@ -375,8 +454,10 @@ private:
 public:
     ClientReceiveLoop(
         std::shared_ptr<bingo::network::TcpConnection> connectionValue,
-        std::shared_ptr<ClientMessageQueue> queueValue)
-        : connection(std::move(connectionValue)), state(std::move(queueValue)) {
+        std::shared_ptr<ClientMessageQueue> queueValue
+    )
+        : connection(std::move(connectionValue)),
+          state(std::move(queueValue)) {
     }
 
     void start() {
@@ -384,6 +465,18 @@ public:
     }
 };
 
+std::shared_ptr<ClientReceiveLoop> makeClientReceiveLoop(
+    std::shared_ptr<bingo::network::TcpConnection> connection,
+    std::shared_ptr<ClientMessageQueue> state
+) {
+    return std::make_shared<ClientReceiveLoop>(
+        std::move(connection),
+        std::move(state)
+    );
+}
 
-std::shared_ptr<ClientReceiveLoop> makeClientReceiveLoop(std::shared_ptr<bingo::network::TcpConnection> c, std::shared_ptr<ClientMessageQueue> s) { return std::make_shared<ClientReceiveLoop>(std::move(c), std::move(s)); }
-void startClientReceiveLoop(const std::shared_ptr<ClientReceiveLoop>& r) { r->start(); }
+void startClientReceiveLoop(
+    const std::shared_ptr<ClientReceiveLoop>& receiveLoop
+) {
+    receiveLoop->start();
+}
