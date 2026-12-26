@@ -10,51 +10,57 @@
 
 using namespace bingo::protocol;
 
+namespace {
+
+void require(bool condition, const std::string& message) {
+    if (!condition) {
+        throw std::runtime_error(message);
+    }
+}
+
 void testFrameEncoding() {
     const std::string message = "HELLO";
-
     const auto frame = Frame::encode(message);
 
-    if (frame.size() != 9 ||
-        frame[0] != 0 ||
-        frame[1] != 0 ||
-        frame[2] != 0 ||
-        frame[3] != 5) {
-        throw std::runtime_error("Frame encoding failed");
-    }
+    require(frame.size() == 9, "Incorrect encoded frame size");
+    require(
+        frame[0] == 0 && frame[1] == 0 &&
+        frame[2] == 0 && frame[3] == 5,
+        "Incorrect frame length header"
+    );
 }
 
 void testFrameDecoding() {
     const std::string message = "HELLO";
-
     const auto frame = Frame::encode(message);
 
     FrameDecoder decoder;
     const auto messages = decoder.feed(frame.data(), frame.size());
 
-    if (messages.size() != 1 || messages[0] != message) {
-        throw std::runtime_error("Frame decoding failed");
-    }
+    require(
+        messages.size() == 1 && messages[0] == message,
+        "Frame decoding failed"
+    );
 }
 
 void testPartialFrame() {
     const std::string message = "HELLO";
-
     const auto frame = Frame::encode(message);
 
     FrameDecoder decoder;
 
     const auto first = decoder.feed(frame.data(), 3);
+    require(first.empty(), "Partial header was processed too early");
 
-    if (!first.empty()) {
-        throw std::runtime_error("Partial frame was processed too early");
-    }
+    const auto second = decoder.feed(
+        frame.data() + 3,
+        frame.size() - 3
+    );
 
-    const auto second = decoder.feed(frame.data() + 3, frame.size() - 3);
-
-    if (second.size() != 1 || second[0] != message) {
-        throw std::runtime_error("Partial frame decoding failed");
-    }
+    require(
+        second.size() == 1 && second[0] == message,
+        "Partial frame decoding failed"
+    );
 }
 
 void testMultipleFrames() {
@@ -62,7 +68,6 @@ void testMultipleFrames() {
     const auto secondFrame = Frame::encode("BINGO");
 
     std::vector<std::uint8_t> combined = firstFrame;
-
     combined.insert(
         combined.end(),
         secondFrame.begin(),
@@ -70,17 +75,17 @@ void testMultipleFrames() {
     );
 
     FrameDecoder decoder;
-
     const auto messages = decoder.feed(
         combined.data(),
         combined.size()
     );
 
-    if (messages.size() != 2 ||
-        messages[0] != "HELLO" ||
-        messages[1] != "BINGO") {
-        throw std::runtime_error("Multiple frame decoding failed");
-    }
+    require(
+        messages.size() == 2 &&
+        messages[0] == "HELLO" &&
+        messages[1] == "BINGO",
+        "Multiple frame decoding failed"
+    );
 }
 
 void testEmptyMessage() {
@@ -93,13 +98,11 @@ void testEmptyMessage() {
         exceptionThrown = true;
     }
 
-    if (!exceptionThrown) {
-        throw std::runtime_error("Empty message validation failed");
-    }
+    require(exceptionThrown, "Empty message was not rejected");
 }
 
 void testOversizedFrame() {
-    std::vector<std::uint8_t> header = {
+    const std::vector<std::uint8_t> header = {
         0x00, 0x10, 0x00, 0x01
     };
 
@@ -113,12 +116,9 @@ void testOversizedFrame() {
         exceptionThrown = true;
     }
 
-    if (!exceptionThrown) {
-        throw std::runtime_error("Oversized frame validation failed");
-    }
+    require(exceptionThrown, "Oversized frame was not rejected");
 }
 
-// Test 7: Reject encoding a message larger than the maximum frame size.
 void testOversizedMessageEncoding() {
     const std::string message(Frame::MAX_FRAME_SIZE + 1, 'A');
 
@@ -131,12 +131,9 @@ void testOversizedMessageEncoding() {
         exceptionThrown = true;
     }
 
-    if (!exceptionThrown) {
-        throw std::runtime_error("Oversized message encoding validation failed");
-    }
+    require(exceptionThrown, "Oversized message encoding was not rejected");
 }
 
-// Test 8: Reject an incoming frame with a zero-length payload.
 void testZeroLengthIncomingFrame() {
     const std::vector<std::uint8_t> header = {
         0x00, 0x00, 0x00, 0x00
@@ -152,12 +149,9 @@ void testZeroLengthIncomingFrame() {
         exceptionThrown = true;
     }
 
-    if (!exceptionThrown) {
-        throw std::runtime_error("Zero-length incoming frame validation failed");
-    }
+    require(exceptionThrown, "Zero-length frame was not rejected");
 }
 
-// Test 9: Reject a null pointer when the input size is nonzero.
 void testNullInputPointer() {
     FrameDecoder decoder;
     bool exceptionThrown = false;
@@ -169,12 +163,9 @@ void testNullInputPointer() {
         exceptionThrown = true;
     }
 
-    if (!exceptionThrown) {
-        throw std::runtime_error("Null input pointer validation failed");
-    }
+    require(exceptionThrown, "Null input pointer was not rejected");
 }
 
-// Test 10: Decode a frame when its payload arrives in separate chunks.
 void testPayloadReceivedInChunks() {
     const std::string message = "HELLO";
     const auto frame = Frame::encode(message);
@@ -182,22 +173,19 @@ void testPayloadReceivedInChunks() {
     FrameDecoder decoder;
 
     const auto first = decoder.feed(frame.data(), 6);
-
-    if (!first.empty()) {
-        throw std::runtime_error("Incomplete payload was processed too early");
-    }
+    require(first.empty(), "Incomplete payload was processed too early");
 
     const auto second = decoder.feed(
         frame.data() + 6,
         frame.size() - 6
     );
 
-    if (second.size() != 1 || second[0] != message) {
-        throw std::runtime_error("Chunked payload decoding failed");
-    }
+    require(
+        second.size() == 1 && second[0] == message,
+        "Chunked payload decoding failed"
+    );
 }
 
-// Test 11: Reset the decoder while a frame is incomplete.
 void testDecoderReset() {
     const auto incompleteFrame = Frame::encode("OLD");
     const auto newFrame = Frame::encode("BINGO");
@@ -209,9 +197,7 @@ void testDecoderReset() {
         5
     );
 
-    if (!partial.empty()) {
-        throw std::runtime_error("Incomplete frame was processed before reset");
-    }
+    require(partial.empty(), "Incomplete frame was processed before reset");
 
     decoder.reset();
 
@@ -220,32 +206,155 @@ void testDecoderReset() {
         newFrame.size()
     );
 
-    if (messages.size() != 1 || messages[0] != "BINGO") {
-        throw std::runtime_error("Decoder reset failed");
-    }
+    require(
+        messages.size() == 1 && messages[0] == "BINGO",
+        "Decoder reset failed"
+    );
 }
 
-// Test 12: Accept a message exactly at the maximum frame size.
 void testMaximumFrameSize() {
     const std::string message(Frame::MAX_FRAME_SIZE, 'A');
-
     const auto frame = Frame::encode(message);
 
-    if (frame.size() != 4 + Frame::MAX_FRAME_SIZE) {
-        throw std::runtime_error("Maximum frame encoding failed");
-    }
+    require(
+        frame.size() == 4 + Frame::MAX_FRAME_SIZE,
+        "Maximum frame encoding failed"
+    );
+
+    FrameDecoder decoder;
+    const auto messages = decoder.feed(frame.data(), frame.size());
+
+    require(
+        messages.size() == 1 && messages[0] == message,
+        "Maximum frame decoding failed"
+    );
+}
+
+// New regression tests
+
+void testHeaderReceivedOneByteAtATime() {
+    const std::string message = "BINGO";
+    const auto frame = Frame::encode(message);
 
     FrameDecoder decoder;
 
-    const auto messages = decoder.feed(
-        frame.data(),
-        frame.size()
+    for (std::size_t i = 0; i < 4; ++i) {
+        const auto result = decoder.feed(&frame[i], 1);
+        require(result.empty(), "Incomplete header was processed");
+    }
+
+    const auto result = decoder.feed(
+        frame.data() + 4,
+        frame.size() - 4
     );
 
-    if (messages.size() != 1 || messages[0] != message) {
-        throw std::runtime_error("Maximum frame decoding failed");
-    }
+    require(
+        result.size() == 1 && result[0] == message,
+        "One-byte header delivery failed"
+    );
 }
+
+void testEmptyInputPreservesPartialFrame() {
+    const std::string message = "HELLO";
+    const auto frame = Frame::encode(message);
+
+    FrameDecoder decoder;
+
+    const auto first = decoder.feed(frame.data(), 5);
+    require(first.empty(), "Incomplete frame was processed too early");
+
+    const auto empty = decoder.feed(nullptr, 0);
+    require(empty.empty(), "Empty input unexpectedly produced a message");
+
+    const auto remaining = decoder.feed(
+        frame.data() + 5,
+        frame.size() - 5
+    );
+
+    require(
+        remaining.size() == 1 && remaining[0] == message,
+        "Empty input disturbed the partial frame"
+    );
+}
+
+void testMultipleFramesWithPartialTrailingFrame() {
+    const auto firstFrame = Frame::encode("FIRST");
+    const auto secondFrame = Frame::encode("SECOND");
+    const auto thirdFrame = Frame::encode("THIRD");
+
+    std::vector<std::uint8_t> combined = firstFrame;
+
+    combined.insert(
+        combined.end(),
+        secondFrame.begin(),
+        secondFrame.end()
+    );
+
+    // Append only part of the third frame.
+    combined.insert(
+        combined.end(),
+        thirdFrame.begin(),
+        thirdFrame.begin() + 6
+    );
+
+    FrameDecoder decoder;
+
+    const auto firstResult = decoder.feed(
+        combined.data(),
+        combined.size()
+    );
+
+    require(
+        firstResult.size() == 2 &&
+        firstResult[0] == "FIRST" &&
+        firstResult[1] == "SECOND",
+        "Complete frames before partial trailing frame were not decoded"
+    );
+
+    const auto secondResult = decoder.feed(
+        thirdFrame.data() + 6,
+        thirdFrame.size() - 6
+    );
+
+    require(
+        secondResult.size() == 1 &&
+        secondResult[0] == "THIRD",
+        "Partial trailing frame was not completed correctly"
+    );
+}
+
+void testResetAfterMalformedFrame() {
+    const std::vector<std::uint8_t> invalidHeader = {
+        0x00, 0x10, 0x00, 0x01
+    };
+
+    FrameDecoder decoder;
+    bool exceptionThrown = false;
+
+    try {
+        decoder.feed(invalidHeader.data(), invalidHeader.size());
+    }
+    catch (const std::length_error&) {
+        exceptionThrown = true;
+    }
+
+    require(exceptionThrown, "Malformed frame was not rejected");
+
+    decoder.reset();
+
+    const auto validFrame = Frame::encode("RECOVERED");
+    const auto result = decoder.feed(
+        validFrame.data(),
+        validFrame.size()
+    );
+
+    require(
+        result.size() == 1 && result[0] == "RECOVERED",
+        "Decoder did not recover after reset"
+    );
+}
+
+} // namespace
 
 int main() {
     const std::vector<std::pair<std::string, void(*)()>> tests = {
@@ -260,7 +369,11 @@ int main() {
         {"Null input pointer", testNullInputPointer},
         {"Payload received in chunks", testPayloadReceivedInChunks},
         {"Decoder reset", testDecoderReset},
-        {"Maximum frame size", testMaximumFrameSize}
+        {"Maximum frame size", testMaximumFrameSize},
+        {"One-byte header delivery", testHeaderReceivedOneByteAtATime},
+        {"Empty input preserves partial frame", testEmptyInputPreservesPartialFrame},
+        {"Multiple frames with partial trailing frame", testMultipleFramesWithPartialTrailingFrame},
+        {"Reset after malformed frame", testResetAfterMalformedFrame}
     };
 
     int passed = 0;
