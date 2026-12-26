@@ -193,6 +193,15 @@ target_link_libraries(bingo_handshake_validation_tests PRIVATE
         bingo_network
 )
 
+# Client request validation tests
+add_executable(bingo_request_validation_tests
+        tests/RequestValidationTests.cpp
+)
+
+target_link_libraries(bingo_request_validation_tests PRIVATE
+        bingo_network
+)
+
 # Register tests
 add_test(
         NAME ProtocolTests
@@ -229,9 +238,15 @@ add_test(
         COMMAND bingo_handshake_validation_tests
 )
 
+add_test(
+        NAME RequestValidationTests
+        COMMAND bingo_request_validation_tests
+)
+
 set_tests_properties(TcpConnectionTests PROPERTIES TIMEOUT 15)
 set_tests_properties(ServerIntegrationTests PROPERTIES TIMEOUT 30)
 set_tests_properties(HandshakeValidationTests PROPERTIES TIMEOUT 15)
+set_tests_properties(RequestValidationTests PROPERTIES TIMEOUT 15)
 
 # Compiler options
 set_project_options(bingo_protocol)
@@ -245,3 +260,4 @@ set_project_options(bingo_game_tests)
 set_project_options(bingo_tcp_connection_tests)
 set_project_options(bingo_server_integration_tests)
 set_project_options(bingo_handshake_validation_tests)
+set_project_options(bingo_request_validation_tests)
