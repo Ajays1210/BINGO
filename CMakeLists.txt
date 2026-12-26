@@ -194,7 +194,7 @@ target_link_libraries(bingo_server_integration_tests PRIVATE
 )
 
 # Automated TCP multiplayer integration suites
-foreach(suite IN ITEMS Gameplay Rematch Disconnect RoomLifecycle ReadyOrdering MoveConcurrency MoveDisconnect)
+foreach(suite IN ITEMS Gameplay Rematch Disconnect RoomLifecycle ReadyOrdering ReadyDisconnect MoveConcurrency MoveDisconnect)
     string(TOLOWER "${suite}" suite_lower)
     add_executable(bingo_automated_${suite_lower}_tests
             tests/multiplayer/Automated${suite}Tests.cpp)
@@ -270,6 +270,8 @@ add_test(NAME AutomatedRematchTests COMMAND bingo_automated_rematch_tests)
 add_test(NAME AutomatedDisconnectTests COMMAND bingo_automated_disconnect_tests)
 add_test(NAME AutomatedRoomLifecycleTests COMMAND bingo_automated_roomlifecycle_tests)
 add_test(NAME AutomatedReadyOrderingTests COMMAND bingo_automated_readyordering_tests)
+add_test(NAME AutomatedReadyDisconnectTests
+        COMMAND bingo_automated_readydisconnect_tests)
 add_test(NAME AutomatedMoveConcurrencyTests COMMAND bingo_automated_moveconcurrency_tests)
 add_test(NAME AutomatedMoveDisconnectTests COMMAND bingo_automated_movedisconnect_tests)
 add_executable(bingo_automated_partial_frame_disconnect_tests
@@ -297,11 +299,18 @@ set_tests_properties(TcpConnectionTests PROPERTIES TIMEOUT 15)
 set_tests_properties(ServerIntegrationTests PROPERTIES TIMEOUT 30)
 set_tests_properties(HandshakeValidationTests PROPERTIES TIMEOUT 15)
 set_tests_properties(RequestValidationTests PROPERTIES TIMEOUT 15)
-set_tests_properties(AutomatedGameplayTests AutomatedRematchTests
-        AutomatedDisconnectTests AutomatedRoomLifecycleTests
-        AutomatedReadyOrderingTests AutomatedMoveConcurrencyTests
-        AutomatedMoveDisconnectTests AutomatedPartialFrameDisconnectTests
-        PROPERTIES TIMEOUT 60)
+set_tests_properties(
+        AutomatedGameplayTests
+        AutomatedRematchTests
+        AutomatedDisconnectTests
+        AutomatedRoomLifecycleTests
+        AutomatedReadyOrderingTests
+        AutomatedReadyDisconnectTests
+        AutomatedMoveConcurrencyTests
+        AutomatedMoveDisconnectTests
+        AutomatedPartialFrameDisconnectTests
+        PROPERTIES TIMEOUT 60
+)
 set_tests_properties(ClientNotificationTests PROPERTIES TIMEOUT 10)
 
 # Compiler options

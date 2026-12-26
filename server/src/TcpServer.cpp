@@ -50,9 +50,6 @@ void TcpServer::stop() {
 
     if (shutdownState == ShutdownState::Complete ||
         shutdownState == ShutdownState::InProgress) {
-        // Complete is the normal repeated-stop case. InProgress can only be
-        // observed by a recursive call from the current shutdown owner,
-        // because concurrent callers block on shutdownMutex.
         return;
     }
 
@@ -65,8 +62,6 @@ void TcpServer::stop() {
         }
 
         {
-            // Synchronize with the condition-variable predicate's mutex so a
-            // move handler cannot miss the shutdown wakeup.
             std::lock_guard<std::mutex> lock(roomMembershipMutex);
         }
         gameStartupCondition.notify_all();
@@ -76,8 +71,6 @@ void TcpServer::stop() {
             std::cout << "\nShutting down BINGO Server...\n";
         }
 
-        // Stop accepting new connections. The accept loop holds the same
-        // mutex around its non-blocking accept call.
         boost::system::error_code error;
         {
             std::lock_guard<std::mutex> lock(acceptorMutex);
@@ -92,8 +85,6 @@ void TcpServer::stop() {
                       << error.message() << '\n';
         }
 
-        // Take snapshots while holding the registry locks. Never operate on
-        // sockets while holding these registry locks.
         std::vector<std::shared_ptr<ClientSession>> sessions;
         std::vector<std::shared_ptr<bingo::network::TcpConnection>>
             connections;
@@ -119,8 +110,6 @@ void TcpServer::stop() {
             }
         }
 
-        // Shutdown wakes active reads and interrupts synchronous writes. It
-        // does not close sockets; handlers close after their reads return.
         std::unordered_set<
             std::shared_ptr<bingo::network::TcpConnection>
         > registeredConnections;
@@ -134,7 +123,6 @@ void TcpServer::stop() {
             session->connection->shutdown();
         }
 
-        // Also wake connections that have not completed CONNECT.
         for (const auto& connection : connections) {
             if (registeredConnections.find(connection) ==
                 registeredConnections.end()) {
@@ -163,19 +151,24 @@ bool TcpServer::forceShutdownNoThrow() noexcept {
     bool completed = true;
 
     try {
-        std::lock_guard<std::mutex> lock(roomMembershipMutex);
+        {
+            std::lock_guard<std::mutex> lock(roomMembershipMutex);
+        }
+        gameStartupCondition.notify_all();
     }
     catch (...) {
         completed = false;
     }
-    gameStartupCondition.notify_all();
 
     try {
         boost::system::error_code error;
-        std::lock_guard<std::mutex> lock(acceptorMutex);
-        if (acceptor.is_open()) {
-            acceptor.close(error);
+        {
+            std::lock_guard<std::mutex> lock(acceptorMutex);
+            if (acceptor.is_open()) {
+                acceptor.close(error);
+            }
         }
+
         if (error) {
             completed = false;
         }
@@ -184,19 +177,39 @@ bool TcpServer::forceShutdownNoThrow() noexcept {
         completed = false;
     }
 
+    // Snapshot the registry while holding its mutex.
+    // Never call connection methods while holding activeConnectionsMutex:
+    // client cleanup may need that mutex after closing its connection.
+    std::vector<std::shared_ptr<bingo::network::TcpConnection>>
+        connections;
+
     try {
-        std::lock_guard<std::mutex> lock(activeConnectionsMutex);
-        for (const auto& connection : activeConnections) {
-            try {
-                connection->shutdown();
-            }
-            catch (...) {
-                completed = false;
+        {
+            std::lock_guard<std::mutex> lock(activeConnectionsMutex);
+
+            connections.reserve(activeConnections.size());
+
+            for (const auto& connection : activeConnections) {
+                connections.push_back(connection);
             }
         }
     }
     catch (...) {
         completed = false;
+    }
+
+    // Interrupt connections only after releasing activeConnectionsMutex.
+    for (const auto& connection : connections) {
+        if (!connection) {
+            continue;
+        }
+
+        try {
+            connection->shutdown();
+        }
+        catch (...) {
+            completed = false;
+        }
     }
 
     return completed;
@@ -205,6 +218,7 @@ bool TcpServer::forceShutdownNoThrow() noexcept {
 void TcpServer::run() {
     std::uint16_t listeningPort = 0;
     boost::system::error_code error;
+
     {
         std::lock_guard<std::mutex> lock(acceptorMutex);
 
@@ -213,8 +227,6 @@ void TcpServer::run() {
         }
 
         listeningPort = acceptor.local_endpoint().port();
-
-        // A non-blocking accept lets stop() acquire acceptorMutex promptly.
         acceptor.non_blocking(true, error);
     }
 
@@ -231,15 +243,11 @@ void TcpServer::run() {
 
     try {
         while (!stopping.load()) {
-            // Reap client threads whose handlers have finished.
             std::vector<ClientThread> finishedThreads;
 
             {
                 std::lock_guard<std::mutex> lock(clientThreadsMutex);
 
-                // Allocate for every possible completed entry before moving
-                // any thread out of the shared vector. If reserve throws,
-                // clientThreads still owns all joinable threads.
                 finishedThreads.reserve(clientThreads.size());
 
                 auto it = clientThreads.begin();
@@ -255,7 +263,6 @@ void TcpServer::run() {
                 }
             }
 
-            // Join outside the mutex.
             for (auto& clientThread : finishedThreads) {
                 if (clientThread.thread.joinable()) {
                     clientThread.thread.join();
@@ -299,7 +306,6 @@ void TcpServer::run() {
                 std::move(*socket)
             );
 
-            // Register the connection before starting its handler.
             {
                 std::lock_guard<std::mutex> lock(activeConnectionsMutex);
 
@@ -316,7 +322,6 @@ void TcpServer::run() {
                 std::cout << "\nNew client connection accepted.\n";
             }
 
-            // Store the thread and track when its handler finishes.
             try {
                 auto finished = std::make_shared<std::atomic<bool>>(false);
 
@@ -338,7 +343,6 @@ void TcpServer::run() {
                         };
 
                         CompletionGuard guard{finished};
-
                         handleClient(client);
                     }
                 );
@@ -366,14 +370,12 @@ void TcpServer::run() {
     catch (...) {
         runException = std::current_exception();
 
-        // stop() preserves its own exception after attempting fallback. The
-        // run exception remains authoritative; this final no-throw attempt
-        // also covers a failure to enter or complete the serialized stop.
         try {
             stop();
         }
         catch (...) {
             const bool shutdownCompleted = forceShutdownNoThrow();
+
             try {
                 std::lock_guard<std::recursive_mutex> lock(shutdownMutex);
                 shutdownState = shutdownCompleted
@@ -390,7 +392,6 @@ void TcpServer::run() {
         std::cout << "Waiting for client threads to finish...\n";
     }
 
-    // Move remaining threads out of the shared list.
     std::vector<ClientThread> threadsToJoin;
 
     {
@@ -398,7 +399,6 @@ void TcpServer::run() {
         threadsToJoin.swap(clientThreads);
     }
 
-    // Join remaining client handlers outside the mutex.
     for (auto& clientThread : threadsToJoin) {
         if (clientThread.thread.joinable()) {
             clientThread.thread.join();
@@ -415,6 +415,4 @@ void TcpServer::run() {
     }
 }
 
-
-
-}
+} // namespace bingo::server

@@ -6,7 +6,6 @@
 #include <thread>
 #include <future>
 #include <chrono>
-#include <thread>
 
 namespace {
 class CoutRedirect {

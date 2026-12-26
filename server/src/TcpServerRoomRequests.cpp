@@ -1,3 +1,4 @@
+
 #include "bingo/server/TcpServer.h"
 
 #include "bingo/protocol/Message.h"
@@ -25,60 +26,48 @@ void TcpServer::handleCreateRoom(
     const std::string& playerName,
     bingo::protocol::Message& result
 ) {
+    std::uint64_t createdRoomId = 0;
+    bool success = false;
 
-                std::uint64_t createdRoomId = 0;
-                bool success = false;
+    {
+        std::lock_guard<std::mutex> lock(roomMembershipMutex);
 
-                {
-                    std::lock_guard<std::mutex> lock(
-                        roomMembershipMutex
-                    );
+        if (playerRooms.find(playerId) == playerRooms.end()) {
+            success = roomManager.createRoom(
+                RoomPlayer{playerId, playerName},
+                createdRoomId
+            );
 
-                    if (playerRooms.find(playerId) ==
-                        playerRooms.end()) {
+            if (success) {
+                playerRooms[playerId] = createdRoomId;
+            }
+        }
+    }
 
-                        success = roomManager.createRoom(
-                            RoomPlayer{playerId, playerName},
-                            createdRoomId
-                        );
+    if (success) {
+        result.type = bingo::protocol::MessageType::ROOM_CREATED;
+        result.payload = {
+            {"status", "success"},
+            {"message", "Room created successfully"},
+            {"room_id", createdRoomId},
+            {"player_id", playerId},
+            {"player_count", 1},
+            {"max_players", Room::MAX_PLAYERS}
+        };
 
-                        if (success) {
-                            playerRooms[playerId] = createdRoomId;
-                        }
-                    }
-                }
-
-                if (success) {
-                    result.type =
-                        bingo::protocol::MessageType::ROOM_CREATED;
-
-                    result.payload = {
-                        {"status", "success"},
-                        {"message", "Room created successfully"},
-                        {"room_id", createdRoomId},
-                        {"player_id", playerId},
-                        {"player_count", 1},
-                        {"max_players", Room::MAX_PLAYERS}
-                    };
-
-                    {
-                        std::lock_guard<std::mutex> lock(outputMutex);
-
-                        std::cout << "Player " << playerId
-                                  << " created Room "
-                                  << createdRoomId << ".\n";
-                    }
-                }
-                else {
-                    result.type =
-                        bingo::protocol::MessageType::ERROR_MESSAGE;
-
-                    result.payload = {
-                        {"message",
-                         "You are already in a room or room creation failed"}
-                    };
-                }
-            
+        {
+            std::lock_guard<std::mutex> lock(outputMutex);
+            std::cout << "Player " << playerId
+                      << " created Room " << createdRoomId << ".\n";
+        }
+    }
+    else {
+        result.type = bingo::protocol::MessageType::ERROR_MESSAGE;
+        result.payload = {
+            {"message",
+             "You are already in a room or room creation failed"}
+        };
+    }
 }
 
 void TcpServer::handleJoinRoom(
@@ -87,94 +76,79 @@ void TcpServer::handleJoinRoom(
     const bingo::protocol::Message& request,
     bingo::protocol::Message& result
 ) {
+    bool success = false;
+    std::uint64_t roomId = 0;
+    std::size_t playerCount = 0;
 
-                bool success = false;
-                std::uint64_t roomId = 0;
-                std::size_t playerCount = 0;
+    if (request.payload.contains("room_id") &&
+        (request.payload["room_id"].is_number_unsigned() ||
+         request.payload["room_id"].is_number_integer())) {
 
-                if (request.payload.contains("room_id") &&
-                    (request.payload["room_id"].is_number_unsigned() ||
-                     request.payload["room_id"].is_number_integer())) {
+        const auto& roomValue = request.payload["room_id"];
 
-                    const auto& roomValue = request.payload["room_id"];
+        if (roomValue.is_number_unsigned()) {
+            roomId = roomValue.get<std::uint64_t>();
+            success = roomId > 0;
+        }
+        else {
+            const std::int64_t signedRoomId =
+                roomValue.get<std::int64_t>();
 
-                    if (roomValue.is_number_unsigned()) {
-                        roomId = roomValue.get<std::uint64_t>();
-                        success = roomId > 0;
-                    }
-                    else {
-                        const std::int64_t signedRoomId =
-                            roomValue.get<std::int64_t>();
+            if (signedRoomId > 0) {
+                roomId = static_cast<std::uint64_t>(signedRoomId);
+                success = true;
+            }
+        }
+    }
 
-                        if (signedRoomId > 0) {
-                            roomId =
-                                static_cast<std::uint64_t>(signedRoomId);
+    if (success) {
+        std::lock_guard<std::mutex> lock(roomMembershipMutex);
 
-                            success = true;
-                        }
-                    }
+        if (playerRooms.find(playerId) != playerRooms.end()) {
+            success = false;
+        }
+        else {
+            success = roomManager.joinRoom(
+                roomId,
+                RoomPlayer{playerId, playerName}
+            );
+
+            if (success) {
+                playerRooms[playerId] = roomId;
+
+                const auto room = roomManager.getRoom(roomId);
+
+                if (room.has_value()) {
+                    playerCount = room->getPlayerCount();
                 }
+            }
+        }
+    }
 
-                if (success) {
-                    std::lock_guard<std::mutex> lock(
-                        roomMembershipMutex
-                    );
+    if (success) {
+        result.type = bingo::protocol::MessageType::ROOM_JOINED;
+        result.payload = {
+            {"status", "success"},
+            {"message", "Joined room successfully"},
+            {"room_id", roomId},
+            {"player_id", playerId},
+            {"player_count", playerCount},
+            {"max_players", Room::MAX_PLAYERS}
+        };
 
-                    if (playerRooms.find(playerId) !=
-                        playerRooms.end()) {
-
-                        success = false;
-                    }
-                    else {
-                        success = roomManager.joinRoom(
-                            roomId,
-                            RoomPlayer{playerId, playerName}
-                        );
-
-                        if (success) {
-                            playerRooms[playerId] = roomId;
-
-                            const auto room =
-                                roomManager.getRoom(roomId);
-
-                            if (room.has_value()) {
-                                playerCount = room->getPlayerCount();
-                            }
-                        }
-                    }
-                }
-
-                if (success) {
-                    result.type =
-                        bingo::protocol::MessageType::ROOM_JOINED;
-
-                    result.payload = {
-                        {"status", "success"},
-                        {"message", "Joined room successfully"},
-                        {"room_id", roomId},
-                        {"player_id", playerId},
-                        {"player_count", playerCount},
-                        {"max_players", Room::MAX_PLAYERS}
-                    };
-
-                    {
-                        std::lock_guard<std::mutex> lock(outputMutex);
-
-                        std::cout << "Player " << playerId
-                                  << " joined Room "
-                                  << roomId << ".\n";
-                    }
-                }
-                else {
-                    result.type =
-                        bingo::protocol::MessageType::ERROR_MESSAGE;
-
-                    result.payload = {
-                        {"message",
-                         "Invalid room ID, room full, or you are already in a room"}
-                    };
-                }
-            
+        {
+            std::lock_guard<std::mutex> lock(outputMutex);
+            std::cout << "Player " << playerId
+                      << " joined Room " << roomId << ".\n";
+        }
+    }
+    else {
+        result.type = bingo::protocol::MessageType::ERROR_MESSAGE;
+        result.payload = {
+            {"message",
+             "Invalid room ID, room full, or you are already in a room"}
+        };
+    }
 }
 
 void TcpServer::handlePlayerReady(
@@ -182,9 +156,8 @@ void TcpServer::handlePlayerReady(
     const std::string& playerName,
     const bingo::protocol::Message& request
 ) {
-    // A whole readiness publication (both PLAYER_READY notifications and,
-    // when applicable, both GAME_START messages) must stay ordered against
-    // another ready handler. Network sends remain outside roomMembershipMutex.
+    // Serialize readiness notifications and GAME_START publication.
+    // Network sends remain outside roomMembershipMutex.
     std::lock_guard<std::mutex> publicationLock(readyPublicationMutex);
 
     bingo::protocol::Message result;
@@ -204,7 +177,6 @@ void TcpServer::handlePlayerReady(
 
         if (it != playerRooms.end()) {
             roomId = it->second;
-
             success = roomManager.setPlayerReady(roomId, playerId);
 
             if (success) {
@@ -212,8 +184,6 @@ void TcpServer::handlePlayerReady(
             }
 
             if (success && room.has_value()) {
-                // Create the game and snapshot both start messages while the
-                // game is protected by roomMembershipMutex.
                 if (room->areAllPlayersReady()) {
                     auto game = std::make_shared<Game>(room->getPlayers());
                     games[roomId] = game;
@@ -276,7 +246,7 @@ void TcpServer::handlePlayerReady(
     std::vector<std::pair<std::uint64_t, bingo::protocol::Message>>
         readyMessages;
 
-    // Preserve the existing readiness notifications before GAME_START.
+    // Publish both READY notifications before any GAME_START messages.
     for (const auto& roomPlayer : room->getPlayers()) {
         bingo::protocol::Message readyMessage;
         readyMessage.type = bingo::protocol::MessageType::PLAYER_READY;
@@ -288,6 +258,7 @@ void TcpServer::handlePlayerReady(
             {"player_name", playerName},
             {"ready", true}
         };
+
         readyMessages.emplace_back(
             roomPlayer.playerId,
             std::move(readyMessage)
@@ -300,6 +271,7 @@ void TcpServer::handlePlayerReady(
 
     if (gameStarting) {
         nlohmann::json gamePlayers = nlohmann::json::array();
+
         for (const auto& roomPlayer : room->getPlayers()) {
             gamePlayers.push_back({
                 {"player_id", roomPlayer.playerId},
@@ -309,9 +281,9 @@ void TcpServer::handlePlayerReady(
 
         for (std::size_t i = 0; i < Room::MAX_PLAYERS; ++i) {
             const auto& roomPlayer = room->getPlayers()[i];
+
             bingo::protocol::Message startMessage;
-            startMessage.type =
-                bingo::protocol::MessageType::GAME_START;
+            startMessage.type = bingo::protocol::MessageType::GAME_START;
             startMessage.requestId = 0;
             startMessage.payload = {
                 {"room_id", roomId},
@@ -322,11 +294,15 @@ void TcpServer::handlePlayerReady(
             };
 
             if (!sendToPlayer(roomPlayer.playerId, startMessage)) {
-                // Keep moves blocked. handleClient's disconnect cleanup
-                // removes the room marker and wakes any waiting handlers.
-                throw std::runtime_error(
-                    "Failed to send GAME_START to player"
-                );
+                // The target player may have disconnected. Do not throw:
+                // that would incorrectly disconnect the healthy player
+                // whose READY request is currently being processed.
+                //
+                // Release the startup marker so waiting move handlers
+                // cannot remain blocked. The disconnected player's own
+                // cleanup will remove the room and game state.
+                completeGameStartup();
+                return;
             }
         }
     }
