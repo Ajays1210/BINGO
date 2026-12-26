@@ -20,6 +20,11 @@ void TcpServer::handleMove(
     std::uint64_t playerId,
     const bingo::protocol::Message& request
 ) {
+    // Game history is mutated under roomMembershipMutex, but the corresponding
+    // notifications are sent after releasing it. Serialize the whole operation
+    // so a later move cannot publish a newer snapshot before this one publishes.
+    std::lock_guard<std::mutex> publicationLock(movePublicationMutex);
+
     bingo::protocol::Message result;
     result.requestId = request.requestId;
 

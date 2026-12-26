@@ -100,6 +100,9 @@ namespace bingo::server {
         // Serialize each READY notification batch and its optional GAME_START
         // without holding roomMembershipMutex during network sends.
         std::mutex readyPublicationMutex;
+        // Keep each serialized move mutation and its network publication batch
+        // in the same order without holding roomMembershipMutex while sending.
+        std::mutex movePublicationMutex;
         // A room remains here until both GAME_START sends complete. Move
         // handlers wait on this set without holding the mutex while asleep.
         std::condition_variable gameStartupCondition;

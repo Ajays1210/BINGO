@@ -194,7 +194,7 @@ target_link_libraries(bingo_server_integration_tests PRIVATE
 )
 
 # Automated TCP multiplayer integration suites
-foreach(suite IN ITEMS Gameplay Rematch Disconnect RoomLifecycle ReadyOrdering)
+foreach(suite IN ITEMS Gameplay Rematch Disconnect RoomLifecycle ReadyOrdering MoveConcurrency)
     string(TOLOWER "${suite}" suite_lower)
     add_executable(bingo_automated_${suite_lower}_tests
             tests/multiplayer/Automated${suite}Tests.cpp)
@@ -270,6 +270,7 @@ add_test(NAME AutomatedRematchTests COMMAND bingo_automated_rematch_tests)
 add_test(NAME AutomatedDisconnectTests COMMAND bingo_automated_disconnect_tests)
 add_test(NAME AutomatedRoomLifecycleTests COMMAND bingo_automated_roomlifecycle_tests)
 add_test(NAME AutomatedReadyOrderingTests COMMAND bingo_automated_readyordering_tests)
+add_test(NAME AutomatedMoveConcurrencyTests COMMAND bingo_automated_moveconcurrency_tests)
 
 set_tests_properties(TcpConnectionTests PROPERTIES TIMEOUT 15)
 set_tests_properties(ServerIntegrationTests PROPERTIES TIMEOUT 30)
@@ -277,7 +278,7 @@ set_tests_properties(HandshakeValidationTests PROPERTIES TIMEOUT 15)
 set_tests_properties(RequestValidationTests PROPERTIES TIMEOUT 15)
 set_tests_properties(AutomatedGameplayTests AutomatedRematchTests
         AutomatedDisconnectTests AutomatedRoomLifecycleTests
-        AutomatedReadyOrderingTests PROPERTIES TIMEOUT 60)
+        AutomatedReadyOrderingTests AutomatedMoveConcurrencyTests PROPERTIES TIMEOUT 60)
 
 # Compiler options
 set_project_options(bingo_protocol)
@@ -298,3 +299,4 @@ set_project_options(bingo_automated_rematch_tests)
 set_project_options(bingo_automated_disconnect_tests)
 set_project_options(bingo_automated_roomlifecycle_tests)
 set_project_options(bingo_automated_readyordering_tests)
+set_project_options(bingo_automated_moveconcurrency_tests)
