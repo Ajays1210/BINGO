@@ -121,6 +121,34 @@ void testTimers(boost::asio::io_context& io) {
     serverThread.join();
 }
 
+    void testWaitingHostStays(boost::asio::io_context& io) {
+    bingo::server::TcpServer server(io, 0);
+    server.setTimeouts(std::chrono::seconds(60),
+                       std::chrono::milliseconds(500));
+    std::thread serverThread([&server] { server.run(); });
+
+    try {
+        TcpConnection host(io);
+        host.connect("127.0.0.1", server.getPort());
+        request(host, MessageType::CONNECT, {{"player_name", "host"}});
+        request(host, MessageType::CREATE_ROOM);
+
+        std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+
+        require(request(host, MessageType::LEAVE_ROOM).type ==
+                    MessageType::ROOM_LEFT,
+                "a host waiting in a room must stay connected");
+    }
+    catch (...) {
+        server.stop();
+        serverThread.join();
+        throw;
+    }
+
+    server.stop();
+    serverThread.join();
+}
+
 void testDiscovery() {
     boost::asio::io_context io;
     bingo::network::DiscoveryResponder responder(io, 4321, 0);
@@ -169,6 +197,7 @@ int main() {
     try {
         testLeaveRoom(io, server.getPort());
         testTimers(io);
+        testWaitingHostStays(io);
         testDiscovery();
 #ifndef _WIN32
         testSendTimeout(io);

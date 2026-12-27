@@ -131,18 +131,34 @@ void TcpServer::skipExpiredTurns() {
     }
 }
 
-void TcpServer::closeIdleClients() {
+    void TcpServer::closeIdleClients() {
+    // Players in a room with no game yet are waiting for each other,
+    // so their silence does not count as being idle.
+    std::unordered_set<std::uint64_t> waiting;
+
+    {
+        std::lock_guard<std::mutex> lock(roomMembershipMutex);
+
+        for (const auto& [playerId, roomId] : playerRooms) {
+            if (games.find(roomId) == games.end()) {
+                waiting.insert(playerId);
+            }
+        }
+    }
+
     std::vector<std::shared_ptr<ClientSession>> idle;
 
     {
         std::lock_guard<std::mutex> lock(playersMutex);
-        const auto limit = (Clock::now() - idleTimeout)
-            .time_since_epoch().count();
+        const auto now = Clock::now();
+        const auto limit = (now - idleTimeout).time_since_epoch().count();
 
         for (const auto& [playerId, session] : clientSessions) {
-            (void)playerId;
-
-            if (session->lastActive.load() < limit) {
+            if (waiting.count(playerId) != 0) {
+                // The idle period starts again once the wait is over.
+                session->lastActive.store(now.time_since_epoch().count());
+            }
+            else if (session->lastActive.load() < limit) {
                 idle.push_back(session);
             }
         }
