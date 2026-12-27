@@ -3,10 +3,10 @@ name: BINGO CI
 on:
   push:
     branches:
-      - v.2
+      - v2
   pull_request:
     branches:
-      - v.2
+      - v2
   workflow_dispatch:
 
 permissions:

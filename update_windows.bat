@@ -1,13 +1,14 @@
 @echo off
 setlocal
 
-title BINGO - Windows Update and Test
+title BINGO v2 - Windows Update and Test
 
-set "EXPECTED_BRANCH=v.2"
+set "EXPECTED_BRANCH=v2"
+set "EXPECTED_REMOTE_URL=git@github.com:Ajays1210/BINGO.git"
 
 echo.
 echo ========================================
-echo       BINGO - WINDOWS UPDATE
+echo       BINGO v2 - WINDOWS UPDATE
 echo ========================================
 echo.
 
@@ -17,7 +18,7 @@ if errorlevel 1 (
     goto :failure
 )
 
-for /f %%B in ('git branch --show-current') do set "CURRENT_BRANCH=%%B"
+for /f "delims=" %%B in ('git branch --show-current') do set "CURRENT_BRANCH=%%B"
 
 if not "%CURRENT_BRANCH%"=="%EXPECTED_BRANCH%" (
     echo ERROR: Expected branch %EXPECTED_BRANCH%.
@@ -28,9 +29,24 @@ if not "%CURRENT_BRANCH%"=="%EXPECTED_BRANCH%" (
 echo Current branch: %CURRENT_BRANCH%
 echo.
 
+echo Checking origin remote...
+
+for /f "delims=" %%R in ('git remote get-url origin 2^>nul') do set "REMOTE_URL=%%R"
+
+if not "%REMOTE_URL%"=="%EXPECTED_REMOTE_URL%" (
+    echo ERROR: Unexpected origin remote.
+    echo Expected: %EXPECTED_REMOTE_URL%
+    echo Found: %REMOTE_URL%
+    goto :failure
+)
+
+echo Origin remote verified.
+echo.
+
 echo Checking for local changes...
 
-git status --porcelain >nul 2>&1
+set "HAS_CHANGES="
+
 for /f "delims=" %%S in ('git status --porcelain') do set "HAS_CHANGES=1"
 
 if defined HAS_CHANGES (
@@ -74,6 +90,7 @@ if not exist "cmake-build-debug\CMakeCache.txt" (
 
 echo.
 echo Updating from origin/%EXPECTED_BRANCH%...
+
 git pull --ff-only origin %EXPECTED_BRANCH%
 
 if errorlevel 1 (

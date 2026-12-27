@@ -2,7 +2,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(BINGO
-        VERSION 2.0.1
+        VERSION 2.0.0
         DESCRIPTION "Cross-platform LAN multiplayer BINGO"
         LANGUAGES CXX
 )

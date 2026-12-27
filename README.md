@@ -1,8 +1,13 @@
-# BINGO — Cross-Platform Multiplayer Game
+# BINGO v2 — Cross-Platform Multiplayer Game
 
-A two-player multiplayer BINGO game built with **C++20**, **Boost.Asio**, and **TCP networking**. BINGO uses a client-server architecture to let two players play together over a local network.
+A two-player multiplayer BINGO game built with **C++20**, **Boost.Asio**, and **TCP networking**.
 
-The project is designed as a cross-platform C++ application, supporting both Linux and Windows from a shared codebase.
+BINGO uses a client-server architecture to let two players play together over a local network. The project is designed as a cross-platform C++ application, supporting both Linux and Windows from a shared codebase.
+
+**Current version:** 2.0.0
+**Git branch:** `v2`
+**Game interface:** Terminal-based
+**Network support:** LAN multiplayer
 
 ## Features
 
@@ -18,34 +23,17 @@ The project is designed as a cross-platform C++ application, supporting both Lin
 - Turn-based gameplay.
 - Horizontal, vertical, and diagonal line detection.
 - Five completed lines required to win.
+- Player names displayed during gameplay.
+- Separate win and lose messages.
+- Leave-room functionality without disconnecting.
+- Colored marking of selected numbers.
 - Rematch support.
 - Player disconnect detection and room cleanup.
+- Configurable server port.
+- Connection and message validation.
 - Protocol, integration, multiplayer, and concurrency-focused tests.
-- GitHub Actions CI for Linux, Windows, and sanitizer testing.
-
-## Changes Since v2.0.1
-
-- Player names replace player IDs during a game, with separate win and lose messages.
-- **Leave room** returns both players to the room menu without disconnecting.
-- Marked numbers are shown in colour.
-- Custom port: `bingo_server [PORT]` and `bingo_client [SERVER_IP] [PORT]`. The default is 4000.
-- The server accepts up to 64 connections and messages up to 16 KB.
-- On Linux, a send to a player who stops reading times out after 5 seconds.
-- Each room has its own lock, so a slow player delays only their own room.
-- A turn lasts 60 seconds, then passes to the other player.
-- A client that sends nothing for 10 minutes is disconnected.
-- Press Enter at the address prompt to find a server on your network (UDP port 4001, which the server's firewall must allow).
-- CI runs clang-tidy. Pushing a `v*` tag builds and publishes a release.
-
-## v2.0.1 Improvements
-
-This maintenance update strengthens protocol parsing, Linux socket polling, player-name validation, and rematch input handling.
-
-- **JSON parsing:** Rejects excessively nested JSON messages, with a maximum nesting depth of 32.
-- **Linux networking:** Uses `poll()` instead of `select()` for socket polling, avoiding the `FD_SETSIZE` limitation.
-- **Player name validation:** Rejects non-printable ASCII characters in player names to prevent terminal control-character injection.
-- **Rematch input:** Invalid menu choices are handled by prompting the player again instead of disconnecting.
-- **Additional validation tests:** Covers deeply nested JSON, brackets inside JSON strings, and invalid player names.
+- GitHub Actions CI for Linux and Windows.
+- AddressSanitizer, UndefinedBehaviorSanitizer, ThreadSanitizer, and clang-tidy CI jobs.
 
 ## Technologies
 
@@ -59,6 +47,7 @@ This maintenance update strengthens protocol parsing, Linux socket polling, play
 | CTest | Automated test execution |
 | Git and GitHub | Version control and collaboration |
 | GitHub Actions | Automated CI |
+| clang-tidy | Static analysis |
 
 ## Project Structure
 
@@ -66,7 +55,8 @@ This maintenance update strengthens protocol parsing, Linux socket polling, play
 BINGO/
 ├── .github/
 │   └── workflows/
-│       └── ci.yml
+│       ├── ci.yml
+│       └── release.yml
 ├── apps/
 │   ├── client/             # Client application and workflows
 │   └── server/             # Server entry point
@@ -129,8 +119,10 @@ Configure your IDE, such as CLion, to use the MSYS2 UCRT64 toolchain.
 
 ## Clone the Repository
 
+Clone the `v2` branch:
+
 ```bash
-git clone -b v.2 https://github.com/Ajays1210/BINGO.git
+git clone -b v2 https://github.com/Ajays1210/BINGO.git
 cd BINGO
 ```
 
@@ -173,7 +165,13 @@ BINGO uses a client-server architecture. One machine runs the server, and both p
 .\build\bin\bingo_server.exe
 ```
 
-The server listens on TCP port **4000**.
+The default server port is **4000**.
+
+A custom port can be supplied:
+
+```bash
+./build/bin/bingo_server 5000
+```
 
 ### 2. Start the clients
 
@@ -189,10 +187,17 @@ The server listens on TCP port **4000**.
 .\build\bin\bingo_client.exe
 ```
 
-Each client asks for a player name and the server IP address.
+Each client asks for a player name. If the server IP address is not supplied as a command-line argument, the client prompts for it.
 
-- For a game on the same machine, press Enter to use localhost.
+- For a game on the same machine, enter `127.0.0.1` to connect directly.
+- Alternatively, press Enter to search the local network; if no server is found, the client falls back to localhost.
 - For LAN multiplayer, enter the local IP address of the machine running the server.
+
+A custom server port can also be supplied:
+
+```bash
+./build/bin/bingo_client 192.168.1.100 5000
+```
 
 Example server address:
 
@@ -205,8 +210,14 @@ Both players must connect to the same server.
 **Network requirements:**
 
 - Both machines must be on a network that permits communication between them.
-- The server machine's firewall must allow incoming TCP connections on port 4000.
+- The server machine's firewall must allow incoming TCP connections on the configured server port.
 - The server must remain running while players are connected.
+
+### LAN Server Discovery
+
+At the client's server IP address prompt, pressing Enter searches for a server on the local network using UDP discovery.
+
+The discovery service uses UDP port **4001**. The server machine's firewall must allow the required UDP traffic for discovery to work.
 
 ## Game Rules
 
@@ -218,6 +229,7 @@ Both players must connect to the same server.
 - Completed horizontal rows, vertical columns, and both diagonals count as Bingo lines.
 - A player wins after completing five lines, spelling B-I-N-G-O.
 - Players can request a rematch after a game ends.
+- Players can leave a room and return to the room menu without disconnecting.
 
 ## Architecture
 
@@ -259,7 +271,7 @@ Clients send requests to the server. The server validates requests and maintains
 
 ## Testing
 
-The project contains **20 automated CTest suites**.
+The project contains **21 automated CTest suites**.
 
 Run all tests after building:
 
@@ -274,6 +286,7 @@ ctest --test-dir build --output-on-failure
 | ProtocolTests | Message serialization and validation |
 | FrameTests | TCP message framing |
 | RoomTests | Room management |
+| RoomExitTests | Leaving rooms and room lifecycle |
 | GameTests | Bingo game logic |
 | TcpConnectionTests | TCP connection behavior |
 | ServerIntegrationTests | Real client-server integration |
@@ -306,20 +319,23 @@ Workflow file:
 
 The workflow runs on:
 
-- Pushes to the `v.2` branch.
-- Pull requests targeting the `v.2` branch.
+- Pushes to the `v2` branch.
+- Pull requests targeting the `v2` branch.
 - Manual workflow dispatch.
 
-It contains four jobs:
+It contains five jobs:
 
 | Job | Purpose |
 |---|---|
-| Linux Build and Tests | Standard Linux build and all 20 tests |
+| Linux Build and Tests | Standard Linux build and all 21 tests |
+| Static Analysis (clang-tidy) | C++ static analysis |
 | Linux Address and Undefined Behavior Sanitizers | ASan and UBSan testing |
 | Linux ThreadSanitizer | Thread and concurrency error detection |
-| Windows Build and Tests | Standard Windows build and all 20 tests |
+| Windows Build and Tests | Standard Windows build and all 21 tests |
 
-View the workflow results: [GitHub Actions — BINGO CI](https://github.com/Ajays1210/BINGO/actions).
+View workflow results: [GitHub Actions — BINGO CI](https://github.com/Ajays1210/BINGO/actions).
+
+Pushing a version tag matching `v*` triggers the release workflow.
 
 ## Development Status
 
@@ -333,12 +349,14 @@ Implemented:
 - Player readiness and turn handling.
 - Server-authoritative game logic.
 - Rematch support.
+- Leave-room functionality.
 - Disconnect detection and cleanup.
 - Protocol and invalid-request validation.
 - Automated unit and integration tests.
 - Concurrency-focused test coverage.
 - Cross-platform GitHub Actions CI.
 - Address, undefined-behavior, and thread sanitizer CI jobs.
+- Static analysis using clang-tidy.
 
 ### Future Development
 

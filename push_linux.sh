@@ -2,13 +2,16 @@
 
 set -o pipefail
 
-EXPECTED_BRANCH="v.2"
+EXPECTED_BRANCH="v2"
+EXPECTED_REMOTE="origin"
+EXPECTED_URL="git@github.com:Ajays1210/BINGO.git"
+
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR" || exit 1
 
 echo
 echo "================================"
-echo "       BINGO - Git Push"
+echo "       BINGO v2 - Git Push"
 echo "================================"
 
 if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
@@ -24,8 +27,18 @@ if [ "$CURRENT_BRANCH" != "$EXPECTED_BRANCH" ]; then
     exit 1
 fi
 
+REMOTE_URL="$(git remote get-url "$EXPECTED_REMOTE")"
+
+if [ "$REMOTE_URL" != "$EXPECTED_URL" ]; then
+    echo "Error: Unexpected remote URL."
+    echo "Expected: $EXPECTED_URL"
+    echo "Found: $REMOTE_URL"
+    exit 1
+fi
+
 echo
 echo "Current branch: $CURRENT_BRANCH"
+echo "Destination: $EXPECTED_URL"
 echo
 echo "Checking whitespace..."
 
@@ -96,7 +109,7 @@ fi
 echo
 echo "Pushing to origin/$EXPECTED_BRANCH..."
 
-if ! git push origin "$EXPECTED_BRANCH"; then
+if ! git push "$EXPECTED_REMOTE" "$EXPECTED_BRANCH"; then
     echo "Push failed. Your commit is saved locally."
     exit 1
 fi
