@@ -1,0 +1,11 @@
+Checks: >
+  -*,
+  clang-analyzer-*,
+  bugprone-*,
+  concurrency-*,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-empty-catch,
+  -bugprone-unused-return-value,
+  -concurrency-mt-unsafe
+WarningsAsErrors: '*'
+HeaderFilterRegex: '(apps|common|server|platform)/'

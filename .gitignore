@@ -1,0 +1,31 @@
+# CMake generated files
+build/
+cmake-build-*/
+
+# Compiled files
+*.o
+*.a
+*.so
+
+# Temporary files
+*.tmp
+*.swp
+*~
+
+# IDE settings
+.idea/
+.vscode/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Sanitizer build directories
+/build-sanitizers/
+/build-tsan/
+
+# Release build and distribution packages
+build-release/
+dist/
+BINGO-v*-linux-x86_64.tar.gz
+BINGO-v*-windows-x86_64.zip

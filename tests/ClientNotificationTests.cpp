@@ -1,0 +1,196 @@
+#include "ClientInput.h"
+
+#include <iostream>
+#include <sstream>
+#include <stdexcept>
+#include <thread>
+#include <future>
+#include <chrono>
+
+namespace {
+class CoutRedirect {
+public:
+    explicit CoutRedirect(std::ostream& destination)
+        : original(std::cout.rdbuf(destination.rdbuf())) {}
+    ~CoutRedirect() { std::cout.rdbuf(original); }
+    CoutRedirect(const CoutRedirect&) = delete;
+    CoutRedirect& operator=(const CoutRedirect&) = delete;
+private:
+    std::streambuf* original;
+};
+
+class ThreadJoiner {
+public:
+    explicit ThreadJoiner(std::thread& value) : thread(value) {}
+    ~ThreadJoiner() { if (thread.joinable()) thread.join(); }
+private:
+    std::thread& thread;
+};
+
+void require(bool condition, const char* message) {
+    if (!condition) throw std::runtime_error(message);
+}
+
+void pushNotification(ClientMessageQueue& queue, std::string value) {
+    {
+        std::lock_guard<std::mutex> lock(queue.mutex);
+        queue.terminalNotifications.push_back(std::move(value));
+    }
+    queue.condition.notify_all();
+}
+}
+
+int main() try {
+    ClientMessageQueue queue;
+    std::ostringstream captured;
+    CoutRedirect redirect(captured);
+
+    pushNotification(queue, "Player Opponent is ready!");
+    pushNotification(queue, "A rematch has been requested!");
+    {
+        std::lock_guard<std::mutex> lock(queue.mutex);
+        bingo::protocol::Message response;
+        response.type = bingo::protocol::MessageType::ROOM_CREATED;
+        response.requestId = 42;
+        queue.messages.push_back(response);
+    }
+    const auto response = waitForResponse(queue, 42);
+
+    require(response.type == bingo::protocol::MessageType::ROOM_CREATED,
+            "Notification handling changed request response matching");
+    require(response.requestId == 42,
+            "Notification was returned as a request response");
+    require(captured.str().find("Player Opponent is ready!") != std::string::npos,
+            "PLAYER_READY notification was not displayed");
+    require(captured.str().find("A rematch has been requested!") != std::string::npos,
+            "REMATCH notification was not displayed");
+    {
+        std::lock_guard<std::mutex> lock(queue.mutex);
+        require(queue.terminalNotifications.empty(),
+                "Delivered notifications remained queued");
+    }
+
+    // A late response for an earlier request cannot satisfy a different ID.
+    {
+        std::lock_guard<std::mutex> lock(queue.mutex);
+        queue.stopped = true;
+        bingo::protocol::Message late;
+        late.type = bingo::protocol::MessageType::ROOM_CREATED;
+        late.requestId = 41;
+        queue.messages.push_back(late);
+    }
+    queue.condition.notify_all();
+    const auto missing = waitForResponse(queue, 44);
+    require(missing.type == bingo::protocol::MessageType::ERROR_MESSAGE &&
+                missing.requestId == 44,
+            "Late response satisfied a different request ID");
+    {
+        std::lock_guard<std::mutex> lock(queue.mutex);
+        require(queue.messages.size() == 1 && queue.messages.front().requestId == 41,
+                "Late response was removed or reclassified as a notification");
+        queue.stopped = false;
+        bingo::protocol::Message expected;
+        expected.type = bingo::protocol::MessageType::ROOM_JOINED;
+        expected.requestId = 45;
+        queue.messages.push_back(expected);
+    }
+    const auto matched = waitForResponse(queue, 45);
+    require(matched.type == bingo::protocol::MessageType::ROOM_JOINED,
+            "Normal request matching changed after a late response");
+    require(captured.str().find("ROOM_CREATED") == std::string::npos,
+            "Late response was displayed as a terminal notification");
+
+    // Response waiters wake independently for receiver stop and opponent leave.
+    for (const bool opponentDisconnect : {false, true}) {
+        ClientMessageQueue waiting;
+        std::promise<bingo::protocol::Message> resultPromise;
+        auto resultFuture = resultPromise.get_future();
+        std::promise<void> enteredPromise;
+        auto enteredFuture = enteredPromise.get_future();
+        std::thread waiter([&] {
+            enteredPromise.set_value();
+            resultPromise.set_value(waitForResponse(waiting, 91));
+        });
+        ThreadJoiner waiterJoiner(waiter);
+        require(enteredFuture.wait_for(std::chrono::seconds(1)) ==
+                    std::future_status::ready,
+                "Response waiter did not start");
+        {
+            std::lock_guard<std::mutex> lock(waiting.mutex);
+            if (opponentDisconnect) waiting.opponentDisconnected = true;
+            else waiting.stopped = true;
+        }
+        waiting.condition.notify_all();
+        require(resultFuture.wait_for(std::chrono::seconds(1)) ==
+                    std::future_status::ready,
+                "Response waiter remained blocked after disconnect/stop");
+        const auto disconnected = resultFuture.get();
+        require(disconnected.type == bingo::protocol::MessageType::ERROR_MESSAGE &&
+                    disconnected.requestId == 91,
+                "Disconnect/stop produced an invalid response-wait result");
+        require(disconnected.payload.at("message").get<std::string>() ==
+                    (opponentDisconnect ? "Your opponent disconnected"
+                                        : "Connection to BINGO Server was lost"),
+                "Disconnect/stop produced the wrong connection message");
+        waiter.join();
+    }
+
+    // State waiters wake on receiver shutdown and opponent disconnect.
+    for (const bool opponentDisconnect : {false, true}) {
+        ClientMessageQueue waiting;
+        std::promise<void> finishedPromise;
+        auto finishedFuture = finishedPromise.get_future();
+        std::thread waiter([&] {
+            waitForClientState(waiting, [](const auto& state) {
+                return state.stopped || state.opponentDisconnected ||
+                       state.stateVersion > 0;
+            });
+            finishedPromise.set_value();
+        });
+        ThreadJoiner waiterJoiner(waiter);
+        {
+            std::lock_guard<std::mutex> lock(waiting.mutex);
+            if (opponentDisconnect) waiting.opponentDisconnected = true;
+            else waiting.stopped = true;
+        }
+        waiting.condition.notify_all();
+        require(finishedFuture.wait_for(std::chrono::seconds(1)) ==
+                    std::future_status::ready,
+                "Game-state waiter remained blocked after disconnect/stop");
+        waiter.join();
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(queue.mutex);
+        queue.stopped = true;
+    }
+    queue.condition.notify_all();
+    const auto stoppedResponse = waitForResponse(queue, 43);
+    require(stoppedResponse.type == bingo::protocol::MessageType::ERROR_MESSAGE,
+            "Shutdown did not release a response waiter");
+
+    std::promise<void> repeatedStopFinished;
+    auto repeatedStopFuture = repeatedStopFinished.get_future();
+    std::thread repeatedStopWaiter([&] {
+        waitForClientState(queue, [](const auto& state) { return state.stopped; });
+        repeatedStopFinished.set_value();
+    });
+    ThreadJoiner repeatedStopJoiner(repeatedStopWaiter);
+    for (int i = 0; i < 3; ++i) {
+        {
+            std::lock_guard<std::mutex> lock(queue.mutex);
+            queue.stopped = true;
+        }
+        queue.condition.notify_all();
+    }
+    require(repeatedStopFuture.wait_for(std::chrono::seconds(1)) ==
+                std::future_status::ready,
+            "Repeated stop notifications left a state waiter blocked");
+    repeatedStopWaiter.join();
+
+    std::cout << "Client notification delivery tests passed\n";
+    return 0;
+} catch (const std::exception& error) {
+    std::cerr << error.what() << '\n';
+    return 1;
+}
