@@ -161,8 +161,7 @@ void TcpServer::handleConnect(
     context->playerName = playerName;
     context->authenticated = true;
 
-    boost::system::error_code ignored;
-    context->handshakeTimer.cancel(ignored);
+    context->handshakeTimer.cancel();
 
     {
         std::lock_guard<std::mutex> lock(outputMutex);
