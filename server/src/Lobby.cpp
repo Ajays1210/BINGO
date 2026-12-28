@@ -304,6 +304,42 @@ Lobby::HandleResult Lobby::handle(
         return result;
     }
 
+    if (request.type == bingo::protocol::MessageType::LEAVE_ROOM) {
+        const auto room = find(roomIdOf(playerId));
+
+        if (!room) {
+            appendError("You are not in a room");
+            return result;
+        }
+
+        const std::uint64_t roomId = room->getRoomId();
+        const std::uint64_t otherPlayerId = closeRoomOf(playerId);
+
+        if (otherPlayerId != 0) {
+            bingo::protocol::Message notice;
+            notice.type = bingo::protocol::MessageType::PLAYER_DISCONNECTED;
+            notice.payload = {
+                {"room_id", roomId},
+                {"player_id", playerId},
+                {"player_name", playerName},
+                {"message", playerName + " left the room"}
+            };
+            result.outgoingMessages.push_back({
+                otherPlayerId, std::move(notice)
+            });
+            result.resetIdlePlayerId = otherPlayerId;
+        }
+
+        bingo::protocol::Message response;
+        response.type = bingo::protocol::MessageType::ROOM_LEFT;
+        response.requestId = request.requestId;
+        response.payload = {{"status", "success"}};
+        result.outgoingMessages.push_back({
+            playerId, std::move(response)
+        });
+        return result;
+    }
+
     const auto state = find(roomIdOf(playerId));
 
     if (!state) {
