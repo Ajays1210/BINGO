@@ -70,7 +70,7 @@ namespace bingo::server {
             std::uint64_t playerId,
             const std::string& playerName,
             const bingo::protocol::Message& request,
-            int turnSeconds
+            std::int64_t turnSeconds
         );
 
         // Closes the player's room, removing both players. Returns the other
