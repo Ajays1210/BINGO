@@ -153,6 +153,61 @@ struct ConnectedResponse {
     }
 };
 
+
+struct PlayerJoinedNotification {
+    std::string playerName;
+    bool isSelf = false;
+
+    static std::optional<PlayerJoinedNotification> fromJson(
+        const nlohmann::json& payload
+    ) {
+        if (!payload.is_object() ||
+            !payload.contains("player_name") ||
+            !payload.at("player_name").is_string()) {
+            return std::nullopt;
+        }
+
+        if (payload.contains("is_self") &&
+            !payload.at("is_self").is_boolean()) {
+            return std::nullopt;
+        }
+
+        return PlayerJoinedNotification{
+            payload.at("player_name").get<std::string>(),
+            payload.value("is_self", false)
+        };
+    }
+
+    nlohmann::json toJson() const {
+        return {
+            {"player_name", playerName},
+            {"is_self", isSelf}
+        };
+    }
+};
+
+struct PlayerReadyNotification {
+    std::string playerName;
+
+    static std::optional<PlayerReadyNotification> fromJson(
+        const nlohmann::json& payload
+    ) {
+        if (!payload.is_object() ||
+            !payload.contains("player_name") ||
+            !payload.at("player_name").is_string()) {
+            return std::nullopt;
+        }
+
+        return PlayerReadyNotification{
+            payload.at("player_name").get<std::string>()
+        };
+    }
+
+    nlohmann::json toJson() const {
+        return {{"player_name", playerName}};
+    }
+};
+
 } // namespace bingo::protocol
 
 #endif
