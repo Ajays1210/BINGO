@@ -5,8 +5,10 @@
 
 #include <cstdint>
 #include <iostream>
+#include <nlohmann/json.hpp>
 #include <mutex>
 #include <string>
+#include <stdexcept>
 
 namespace bingo::server {
 
