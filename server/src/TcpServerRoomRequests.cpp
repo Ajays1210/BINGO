@@ -1,11 +1,11 @@
 #include "bingo/server/TcpServer.h"
 
+#include "bingo/logging/Logger.h"
 #include "bingo/protocol/Message.h"
 #include "bingo/protocol/Payloads.h"
 
 #include <chrono>
 #include <cstdint>
-#include <iostream>
 #include <mutex>
 #include <stdexcept>
 
@@ -23,8 +23,6 @@ void TcpServer::handleLobbyRequest(
             bingo::protocol::JoinRoomRequest::fromJson(request.payload);
 
         if (joinRequest) {
-            // Keep the target room locked through membership updates and
-            // notification delivery so a close cannot overtake the join.
             locked = lockRoomById(joinRequest->roomId);
         }
     }
@@ -39,10 +37,11 @@ void TcpServer::handleLobbyRequest(
         std::lock_guard<std::mutex> lock(roomMembershipMutex);
         const auto turnSeconds =
             std::chrono::duration_cast<std::chrono::seconds>(
-                turnTimeout
+                config.turnTimeout
             ).count();
 
-        result = LobbyProtocolAdapter::handle(lobby, 
+        result = LobbyProtocolAdapter::handle(
+            lobby,
             playerId,
             playerName,
             request,
@@ -60,8 +59,6 @@ void TcpServer::handleLobbyRequest(
             continue;
         }
 
-        // The requesting player's failed response ends their connection.
-        // A failed opponent notification must not punish the requester.
         if (outgoing.recipientId == playerId) {
             throw std::runtime_error("Failed to send lobby response");
         }
@@ -86,8 +83,6 @@ void TcpServer::handleLobbyRequest(
         return;
     }
 
-    std::lock_guard<std::mutex> lock(outputMutex);
-
     if (request.type == bingo::protocol::MessageType::CREATE_ROOM ||
         request.type == bingo::protocol::MessageType::JOIN_ROOM) {
         const auto summary =
@@ -100,24 +95,29 @@ void TcpServer::handleLobbyRequest(
             );
         }
 
-        std::cout << "Player " << playerId
-                  << (request.type == bingo::protocol::MessageType::CREATE_ROOM
-                          ? " created Room "
-                          : " joined Room ")
-                  << summary->roomId << ".\n";
+        bingo::logging::Logger::info(
+            "Player ", playerId,
+            (request.type == bingo::protocol::MessageType::CREATE_ROOM
+                ? " created room "
+                : " joined room "),
+            summary->roomId, "."
+        );
     }
     else if (request.type == bingo::protocol::MessageType::PLAYER_READY) {
-        std::cout << "Player " << playerId << " is ready in Room "
-                  << locked.id << ".\n";
+        bingo::logging::Logger::info(
+            "Player ", playerId, " is ready in room ", locked.id, "."
+        );
 
         if (result.updateTurnClock) {
-            std::cout << "Both players are ready. Game started in Room "
-                      << locked.id << ".\n";
+            bingo::logging::Logger::info(
+                "Both players are ready; game started in room ", locked.id, "."
+            );
         }
     }
     else if (request.type == bingo::protocol::MessageType::LEAVE_ROOM) {
-        std::cout << "Room " << locked.id << " closed: Player "
-                  << playerId << " left the room.\n";
+        bingo::logging::Logger::info(
+            "Room ", locked.id, " closed: player ", playerId, " left."
+        );
     }
 }
 

@@ -275,13 +275,33 @@ The common components provide TCP connection handling, JSON message serializatio
 
 Clients send requests to the server. The server validates requests and maintains the official game state, preventing clients from independently deciding game outcomes.
 
+### Server Configuration and Logging
+
+Server defaults are centralized in `server/include/bingo/server/ServerConfig.h`.
+The default TCP port is 4000, LAN discovery uses UDP port 4001, and the
+connection limit is 64. Handshake, turn, idle-client, waiting-room, and
+maintenance intervals are configured in one `ServerConfig` value and
+validated before the server starts. The command line continues to accept an
+optional TCP port:
+
+```bash
+./build/bin/bingo_server 5000
+```
+
+Server messages use the shared thread-safe logger in
+`common/include/bingo/logging/Logger.h`. Entries include a Unix-millisecond
+timestamp and an INFO, WARN, or ERROR severity label.
+
+The defaults and invalid-configuration behavior are covered by
+`ServerConfigTests`; concurrent log output is covered by `LoggerTests`.
+
 ## Concurrency and Locking
 
 The server lock order, room lifecycle synchronization, session locking, shutdown rules, and client notification ownership are documented in [docs/concurrency.md](docs/concurrency.md).
 
 ## Testing
 
-The project contains **24 automated CTest suites**.
+The project contains **26 automated CTest suites**.
 
 Run all tests after building:
 
@@ -317,6 +337,8 @@ ctest --test-dir build --output-on-failure
 | ClientNotificationTests | Client notification and workflow reliability |
 | RoomNotificationTests | Room join and readiness notifications |
 | ServerReliabilityTests | Connection capacity, idle cleanup, and timeout configuration |
+| ServerConfigTests | Server configuration defaults and validation |
+| LoggerTests | Timestamped, leveled, thread-safe logging |
 
 The suites include unit tests, TCP integration tests, automated multiplayer scenarios, protocol edge cases, concurrency scenarios, and disconnect handling.
 
@@ -332,19 +354,19 @@ Workflow file:
 
 The workflow runs on:
 
-- Pushes to the `v2` branch.
-- Pull requests targeting the `v2` branch.
+- Pushes to `v2`, `review/fix-all-priorities`, and the active Phase 3 branch.
+- Pull requests targeting `v2` or `review/fix-all-priorities`.
 - Manual workflow dispatch.
 
 It contains five jobs:
 
 | Job | Purpose |
 |---|---|
-| Linux Build and Tests | Standard Linux build and all 24 tests |
+| Linux Build and Tests | Standard Linux build and all 26 tests |
 | Static Analysis (clang-tidy) | C++ static analysis |
 | Linux Address and Undefined Behavior Sanitizers | ASan and UBSan testing |
 | Linux ThreadSanitizer | Thread and concurrency error detection |
-| Windows Build and Tests | Standard Windows build and all 24 tests |
+| Windows Build and Tests | Standard Windows build and all 26 tests |
 
 View workflow results: [GitHub Actions — BINGO CI](https://github.com/Ajays1210/BINGO/actions).
 

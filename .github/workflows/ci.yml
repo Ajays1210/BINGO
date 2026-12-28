@@ -5,14 +5,11 @@ on:
     branches:
       - v2
       - review/fix-all-priorities
-      - review/complete-priority-fixes
-      - review/accepted-socket-error-handling
-      - review/architecture-refactor
-      - review/async-server-typed-payloads
-      - review/phase-1-2-reliability
+      - review/phase-3-maintainability
   pull_request:
     branches:
       - v2
+      - review/fix-all-priorities
   workflow_dispatch:
 
 concurrency:

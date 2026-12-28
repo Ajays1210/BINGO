@@ -1,11 +1,11 @@
 #include "bingo/server/TcpServer.h"
 
+#include "bingo/logging/Logger.h"
 #include "bingo/protocol/Message.h"
 #include "bingo/protocol/Payloads.h"
 
 #include <chrono>
 #include <cstdint>
-#include <iostream>
 #include <mutex>
 #include <stdexcept>
 
@@ -15,20 +15,18 @@ void TcpServer::handleMove(
     std::uint64_t playerId,
     const bingo::protocol::Message& request
 ) {
-    // Keep the room locked while Lobby updates the game and creates the
-    // ordered outgoing messages for this move.
     const LockedRoom room = lockRoomOf(playerId);
-
     LobbyProtocolAdapter::HandleResult result;
 
     {
         std::lock_guard<std::mutex> lock(roomMembershipMutex);
         const auto turnSeconds =
             std::chrono::duration_cast<std::chrono::seconds>(
-                turnTimeout
+                config.turnTimeout
             ).count();
 
-        result = LobbyProtocolAdapter::handle(lobby, 
+        result = LobbyProtocolAdapter::handle(
+            lobby,
             playerId,
             {},
             request,
@@ -61,8 +59,6 @@ void TcpServer::handleMove(
             continue;
         }
 
-        // A failed send to the requester ends that connection. A failed send
-        // to the opponent must not disconnect the healthy requester.
         if (outgoing.recipientId == playerId) {
             throw std::runtime_error("Failed to send move response");
         }
@@ -73,9 +69,10 @@ void TcpServer::handleMove(
     }
 
     if (moveAccepted) {
-        std::lock_guard<std::mutex> lock(outputMutex);
-        std::cout << "Player " << playerId << " called number "
-                  << calledNumber << " in Room " << room.id << ".\n";
+        bingo::logging::Logger::info(
+            "Player ", playerId, " called number ", calledNumber,
+            " in room ", room.id, "."
+        );
     }
 }
 

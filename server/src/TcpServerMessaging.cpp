@@ -1,10 +1,10 @@
 #include "bingo/server/TcpServer.h"
 
 #include "bingo/network/TcpConnection.h"
+#include "bingo/logging/Logger.h"
 #include "bingo/protocol/Message.h"
 
 #include <cstdint>
-#include <iostream>
 #include <memory>
 #include <mutex>
 
@@ -48,9 +48,10 @@ bool TcpServer::sendToPlayer(
                     );
                 }
                 else {
-                    std::lock_guard<std::mutex> lock(outputMutex);
-                    std::cerr << "Failed to send message to Player "
-                              << playerId << ": " << error.message() << '\n';
+                    bingo::logging::Logger::error(
+                        "Failed to send message to player ",
+                        playerId, ": ", error.message()
+                    );
                 }
             });
         }

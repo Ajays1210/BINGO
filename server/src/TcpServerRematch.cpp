@@ -1,11 +1,11 @@
 #include "bingo/server/TcpServer.h"
 
+#include "bingo/logging/Logger.h"
 #include "bingo/protocol/Message.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
-#include <iostream>
 #include <mutex>
 #include <stdexcept>
 
@@ -17,17 +17,17 @@ void TcpServer::handleRematch(
     const bingo::protocol::Message& request
 ) {
     const LockedRoom room = lockRoomOf(playerId);
-
     LobbyProtocolAdapter::HandleResult result;
 
     {
         std::lock_guard<std::mutex> lock(roomMembershipMutex);
         const auto turnSeconds =
             std::chrono::duration_cast<std::chrono::seconds>(
-                turnTimeout
+                config.turnTimeout
             ).count();
 
-        result = LobbyProtocolAdapter::handle(lobby, 
+        result = LobbyProtocolAdapter::handle(
+            lobby,
             playerId,
             playerName,
             request,
@@ -70,19 +70,16 @@ void TcpServer::handleRematch(
         restartTurnClock(room, result.turnClockRunning);
     }
 
-    {
-        std::lock_guard<std::mutex> lock(outputMutex);
-
-        if (result.gameRestarted) {
-            std::cout << "Both players requested a rematch. "
-                      << "New game started in Room "
-                      << room.id << ".\n";
-        }
-        else if (notifiedOpponent) {
-            std::cout << "Player " << playerId
-                      << " requested a rematch in Room "
-                      << room.id << ".\n";
-        }
+    if (result.gameRestarted) {
+        bingo::logging::Logger::info(
+            "Both players requested a rematch; new game started in room ",
+            room.id, "."
+        );
+    }
+    else if (notifiedOpponent) {
+        bingo::logging::Logger::info(
+            "Player ", playerId, " requested a rematch in room ", room.id, "."
+        );
     }
 }
 

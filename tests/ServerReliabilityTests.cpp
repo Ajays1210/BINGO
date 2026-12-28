@@ -188,7 +188,10 @@ void runRepeatedConnectionLifecycleTest() {
 
 void runConnectionCapacityTest() {
     boost::asio::io_context serverIo;
-    bingo::server::TcpServer server(serverIo, 0);
+    bingo::server::ServerConfig config;
+    config.tcpPort = 0;
+    config.maxConnections = 3;
+    bingo::server::TcpServer server(serverIo, config);
     server.setTimeouts(10s, 30s, 30s);
 
     std::exception_ptr serverException;
@@ -207,26 +210,22 @@ void runConnectionCapacityTest() {
 
     std::vector<std::unique_ptr<TestConnection>> clients;
     try {
-        clients.reserve(bingo::server::TcpServer::MAX_CONNECTIONS);
+        clients.reserve(config.maxConnections);
 
         for (std::size_t index = 0;
-             index < bingo::server::TcpServer::MAX_CONNECTIONS;
+             index < config.maxConnections;
              ++index) {
             auto client = std::make_unique<TestConnection>(serverIo);
             client->connect("127.0.0.1", server.getPort());
             clients.push_back(std::move(client));
         }
 
-        // Let the server accept all established sockets before testing the
-        // next connection against the configured capacity limit.
         std::this_thread::sleep_for(500ms);
 
         TestConnection overflow(serverIo);
         overflow.connect("127.0.0.1", server.getPort());
-        expectClosed(overflow, 3s, "Connection above MAX_CONNECTIONS");
+        expectClosed(overflow, 3s, "Connection above configured capacity");
 
-        // Releasing one slot must allow a new client to connect and complete
-        // the normal protocol handshake.
         clients.front()->close();
         std::this_thread::sleep_for(250ms);
 

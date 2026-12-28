@@ -75,11 +75,12 @@ Take a snapshot under the mutex and schedule asynchronous closes after
 releasing it. This avoids holding the registry lock while connection cleanup
 callbacks run.
 
-## Output and shutdown
+## Logging and shutdown
 
-`outputMutex` protects server console output. Do not nest it with registry
-mutexes such as `roomMembershipMutex`, `playersMutex`, or
-`activeConnectionsMutex`.
+The shared `bingo::logging::Logger` serializes complete log entries across
+threads and adds timestamps and severity labels. Build log messages from
+values already available to the caller; do not hold room, membership, player,
+or connection-registry locks while writing logs.
 
 The shutdown path marks the server as stopping, posts acceptor and maintenance
 timer cancellation to the event loop, snapshots accepted connections, and
