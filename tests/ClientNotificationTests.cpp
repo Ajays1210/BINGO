@@ -119,7 +119,7 @@ int main() try {
     // A late response for an earlier request cannot satisfy a different ID.
     {
         std::lock_guard<std::mutex> lock(queue.mutex);
-        queue.stopped = true;
+        queue.stop();
         bingo::protocol::Message late;
         late.type = bingo::protocol::MessageType::ROOM_CREATED;
         late.requestId = 41;
@@ -137,7 +137,7 @@ int main() try {
         require(queue.messages.size() == 1 &&
                     queue.messages.front().requestId == 41,
                 "Late response was removed or reclassified as a notification");
-        queue.stopped = false;
+        queue.setPhase(ClientPhase::Connected);
 
         bingo::protocol::Message expected;
         expected.type = bingo::protocol::MessageType::ROOM_JOINED;
@@ -172,10 +172,10 @@ int main() try {
         {
             std::lock_guard<std::mutex> lock(waiting.mutex);
             if (opponentDisconnect) {
-                waiting.opponentDisconnected = true;
+                waiting.setPhase(ClientPhase::OpponentDisconnected);
             }
             else {
-                waiting.stopped = true;
+                waiting.stop();
             }
         }
 
@@ -206,7 +206,7 @@ int main() try {
 
         std::thread waiter([&] {
             waitForClientState(waiting, [](const auto& state) {
-                return state.stopped || state.opponentDisconnected ||
+                return state.isStopped() || state.isOpponentDisconnected() ||
                        state.stateVersion > 0;
             });
             finishedPromise.set_value();
@@ -216,10 +216,10 @@ int main() try {
         {
             std::lock_guard<std::mutex> lock(waiting.mutex);
             if (opponentDisconnect) {
-                waiting.opponentDisconnected = true;
+                waiting.setPhase(ClientPhase::OpponentDisconnected);
             }
             else {
-                waiting.stopped = true;
+                waiting.stop();
             }
         }
 
@@ -233,7 +233,7 @@ int main() try {
 
     {
         std::lock_guard<std::mutex> lock(queue.mutex);
-        queue.stopped = true;
+        queue.stop();
     }
 
     queue.condition.notify_all();
@@ -246,7 +246,7 @@ int main() try {
 
     std::thread repeatedStopWaiter([&] {
         waitForClientState(queue, [](const auto& state) {
-            return state.stopped;
+            return state.isStopped();
         });
         repeatedStopFinished.set_value();
     });
@@ -255,7 +255,7 @@ int main() try {
     for (int i = 0; i < 3; ++i) {
         {
             std::lock_guard<std::mutex> lock(queue.mutex);
-            queue.stopped = true;
+            queue.stop();
         }
         queue.condition.notify_all();
     }
