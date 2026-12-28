@@ -216,6 +216,7 @@ void TcpServer::expireDisconnectedPlayers() {
             if (clientSessions.count(playerId) == 0) {
                 players.erase(playerId);
                 playerContexts.erase(playerId);
+                disconnectedPlayers.erase(playerId);
             }
         }
 
