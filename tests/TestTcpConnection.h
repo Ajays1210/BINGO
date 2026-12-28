@@ -10,6 +10,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 class TestTcpConnection {
 public:
@@ -127,6 +128,19 @@ public:
         }
 
         const auto pending = pendingReceive;
+        if (pending->completed) {
+            pendingReceive.reset();
+            if (pending->error) {
+                throw boost::system::system_error(pending->error);
+            }
+            if (!pending->message) {
+                throw std::runtime_error(
+                    "Asynchronous test receive returned no message"
+                );
+            }
+            return std::move(*pending->message);
+        }
+
         bool timedOut = false;
         boost::asio::steady_timer timer(ioContext);
 
