@@ -170,24 +170,30 @@ void TcpServer::handleConnect(
             throw std::runtime_error("Server is shutting down");
         }
 
+        bool resumeCandidate = false;
         if (connectRequest->resumeToken) {
             const auto tokenIt = resumeTokens.find(*connectRequest->resumeToken);
-            if (tokenIt == resumeTokens.end() ||
-                tokenIt->second.expiresAt <= std::chrono::steady_clock::now()) {
-                throw std::runtime_error("Resume token is invalid or expired");
+            if (tokenIt != resumeTokens.end() &&
+                tokenIt->second.expiresAt > std::chrono::steady_clock::now()) {
+                playerId = tokenIt->second.playerId;
+                const auto playerIt = players.find(playerId);
+                if (playerIt == players.end() ||
+                    playerIt->second != playerName ||
+                    clientSessions.count(playerId) != 0) {
+                    throw std::runtime_error("Player session cannot be resumed");
+                }
+                resumeTokens.erase(tokenIt);
+                resumed = true;
+                resumeCandidate = true;
+            } else if (tokenIt != resumeTokens.end()) {
+                resumeTokens.erase(tokenIt);
             }
-            playerId = tokenIt->second.playerId;
-            const auto playerIt = players.find(playerId);
-            if (playerIt == players.end() || playerIt->second != playerName ||
-                clientSessions.count(playerId) != 0) {
-                throw std::runtime_error("Player session cannot be resumed");
-            }
-            resumeTokens.erase(tokenIt);
-            resumed = true;
-        } else {
+        }
+        if (!resumeCandidate) {
             playerId = nextPlayerId.fetch_add(1);
             players.emplace(playerId, playerName);
         }
+        disconnectedPlayers.erase(playerId);
 
         do {
             resumeToken = createResumeToken();
@@ -346,6 +352,10 @@ void TcpServer::restoreResumedSession(std::uint64_t playerId) {
             }.toJson();
             sendToPlayer(playerId, over);
         }
+    }
+
+    if (room.state->game && !room.state->game->isGameOver()) {
+        restartTurnClock(room, true);
     }
 
     for (const auto& other : room.state->getPlayers()) {
