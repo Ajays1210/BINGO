@@ -86,12 +86,13 @@ void TcpServer::handleJoinRoom(
     bool success = false;
     std::size_t playerCount = 0;
     std::uint64_t waitingPlayerId = 0;
+    LockedRoom locked;
 
     if (validRoomId) {
-        // Lock the target room before changing its membership. This preserves
-        // the same room-mutex -> registry-mutex order used by leave, ready,
-        // disconnect, gameplay, and rematch handlers.
-        const LockedRoom locked = lockRoomById(roomId);
+        // Keep the target room locked through notification publication. This
+        // preserves the same room-mutex -> registry-mutex order used by leave,
+        // ready, disconnect, gameplay, and rematch handlers.
+        locked = lockRoomById(roomId);
 
         if (locked.id == roomId) {
             std::lock_guard<std::mutex> lock(roomMembershipMutex);
