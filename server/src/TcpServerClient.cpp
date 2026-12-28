@@ -356,10 +356,6 @@ void TcpServer::restoreResumedSession(std::uint64_t playerId) {
         restartTurnClock(room, true);
     }
 
-    if (room.state->game && !room.state->game->isGameOver()) {
-        restartTurnClock(room, true);
-    }
-
     for (const auto& other : room.state->getPlayers()) {
         if (other.playerId == 0 || other.playerId == playerId) continue;
         bingo::protocol::Message notice;
