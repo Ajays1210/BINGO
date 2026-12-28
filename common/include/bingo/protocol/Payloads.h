@@ -131,6 +131,8 @@ struct MakeMoveRequest {
 struct ConnectedResponse {
     std::uint64_t playerId = 0;
     std::string playerName;
+    std::string status;
+    std::string message;
 
     static std::optional<ConnectedResponse> fromJson(
         const nlohmann::json& payload
@@ -150,10 +152,13 @@ struct ConnectedResponse {
     }
 
     nlohmann::json toJson() const {
-        return {
+        nlohmann::json payload = {
             {"player_id", playerId},
             {"player_name", playerName}
         };
+        if (!status.empty()) payload["status"] = status;
+        if (!message.empty()) payload["message"] = message;
+        return payload;
     }
 };
 
@@ -161,6 +166,8 @@ struct ConnectedResponse {
 struct PlayerJoinedNotification {
     std::string playerName;
     bool isSelf = false;
+    std::optional<std::uint64_t> roomId;
+    std::optional<std::uint64_t> playerId;
 
     static std::optional<PlayerJoinedNotification> fromJson(
         const nlohmann::json& payload
@@ -183,15 +190,21 @@ struct PlayerJoinedNotification {
     }
 
     nlohmann::json toJson() const {
-        return {
+        nlohmann::json payload = {
             {"player_name", playerName},
             {"is_self", isSelf}
         };
+        if (roomId) payload["room_id"] = *roomId;
+        if (playerId) payload["player_id"] = *playerId;
+        return payload;
     }
 };
 
 struct PlayerReadyNotification {
     std::string playerName;
+    std::optional<std::uint64_t> roomId;
+    std::optional<std::uint64_t> playerId;
+    bool ready = true;
 
     static std::optional<PlayerReadyNotification> fromJson(
         const nlohmann::json& payload
@@ -208,7 +221,13 @@ struct PlayerReadyNotification {
     }
 
     nlohmann::json toJson() const {
-        return {{"player_name", playerName}};
+        nlohmann::json payload = {
+            {"player_name", playerName},
+            {"ready", ready}
+        };
+        if (roomId) payload["room_id"] = *roomId;
+        if (playerId) payload["player_id"] = *playerId;
+        return payload;
     }
 };
 
@@ -217,6 +236,9 @@ struct RoomSummaryResponse {
     std::uint64_t roomId = 0;
     std::size_t playerCount = 0;
     std::size_t maxPlayers = 0;
+    std::optional<std::uint64_t> playerId;
+    std::string status;
+    std::string message;
 
     static std::optional<RoomSummaryResponse> fromJson(
         const nlohmann::json& payload
@@ -243,11 +265,15 @@ struct RoomSummaryResponse {
     }
 
     nlohmann::json toJson() const {
-        return {
+        nlohmann::json payload = {
             {"room_id", roomId},
             {"player_count", playerCount},
             {"max_players", maxPlayers}
         };
+        if (playerId) payload["player_id"] = *playerId;
+        if (!status.empty()) payload["status"] = status;
+        if (!message.empty()) payload["message"] = message;
+        return payload;
     }
 };
 
@@ -274,6 +300,11 @@ struct ErrorResponse {
 
 struct MoveResultResponse {
     int calledNumber = 0;
+    std::optional<std::uint64_t> roomId;
+    std::optional<std::uint64_t> nextPlayerId;
+    bool gameOver = false;
+    std::string status;
+    std::string message;
 
     static std::optional<MoveResultResponse> fromJson(
         const nlohmann::json& payload
@@ -305,7 +336,13 @@ struct MoveResultResponse {
     }
 
     nlohmann::json toJson() const {
-        return {{"called_number", calledNumber}};
+        nlohmann::json payload = {{"called_number", calledNumber}};
+        if (roomId) payload["room_id"] = *roomId;
+        if (nextPlayerId) payload["next_player_id"] = *nextPlayerId;
+        payload["game_over"] = gameOver;
+        if (!status.empty()) payload["status"] = status;
+        if (!message.empty()) payload["message"] = message;
+        return payload;
     }
 };
 
@@ -418,6 +455,7 @@ struct GameStartNotification {
     std::vector<PlayerIdentity> players;
     std::vector<std::vector<int>> board;
     std::optional<std::int64_t> turnSeconds;
+    std::optional<std::uint64_t> roomId;
 
     static std::optional<GameStartNotification> fromJson(
         const nlohmann::json& payload
@@ -502,12 +540,15 @@ struct GameStartNotification {
         if (turnSeconds) {
             payload["turn_seconds"] = *turnSeconds;
         }
+        if (roomId) payload["room_id"] = *roomId;
         return payload;
     }
 };
 
 struct TurnSkippedNotification {
     std::uint64_t nextPlayerId = 0;
+    std::optional<std::uint64_t> roomId;
+    std::optional<std::uint64_t> skippedPlayerId;
 
     static std::optional<TurnSkippedNotification> fromJson(
         const nlohmann::json& payload
@@ -518,7 +559,10 @@ struct TurnSkippedNotification {
     }
 
     nlohmann::json toJson() const {
-        return {{"next_player_id", nextPlayerId}};
+        nlohmann::json payload = {{"next_player_id", nextPlayerId}};
+        if (roomId) payload["room_id"] = *roomId;
+        if (skippedPlayerId) payload["skipped_player_id"] = *skippedPlayerId;
+        return payload;
     }
 };
 
@@ -530,6 +574,10 @@ struct GameStateNotification {
     bool gameOver = false;
     std::vector<std::vector<int>> board;
     std::vector<int> numberHistory;
+    std::optional<std::uint64_t> roomId;
+    std::optional<std::uint64_t> playerId;
+    bool tie = false;
+    std::optional<std::uint64_t> winnerId;
 
     static std::optional<GameStateNotification> fromJson(
         const nlohmann::json& payload
@@ -591,14 +639,25 @@ struct GameStateNotification {
             {"completed_lines", completedLines},
             {"game_over", gameOver},
             {"board", boardJson()},
-            {"number_history", historyJson()}
+            {"number_history", historyJson()},
+            {"tie", tie},
+            {"winner_id", winnerId ? nlohmann::json(*winnerId)
+                                    : nlohmann::json(nullptr)},
+            {"game_over", gameOver}
         };
+        if (roomId) payload["room_id"] = *roomId;
+        return payload;
+        if (roomId) payload["room_id"] = *roomId;
+        if (playerId) payload["player_id"] = *playerId;
+        return payload;
     }
 };
 
 struct GameOverNotification {
     bool tie = false;
     std::optional<std::uint64_t> winnerId;
+    std::optional<std::uint64_t> roomId;
+    bool gameOver = true;
 
     static std::optional<GameOverNotification> fromJson(
         const nlohmann::json& payload
@@ -632,6 +691,9 @@ struct GameOverNotification {
 
 struct PlayerDisconnectedNotification {
     std::optional<std::string> message;
+    std::optional<std::uint64_t> roomId;
+    std::optional<std::uint64_t> playerId;
+    std::optional<std::string> playerName;
 
     static std::optional<PlayerDisconnectedNotification> fromJson(
         const nlohmann::json& payload
@@ -651,15 +713,20 @@ struct PlayerDisconnectedNotification {
 
     nlohmann::json toJson() const {
         nlohmann::json payload = nlohmann::json::object();
-        if (message) {
-            payload["message"] = *message;
-        }
+        if (message) payload["message"] = *message;
+        if (roomId) payload["room_id"] = *roomId;
+        if (playerId) payload["player_id"] = *playerId;
+        if (playerName) payload["player_name"] = *playerName;
         return payload;
     }
 };
 
 struct RematchNotification {
     std::string status;
+    std::optional<std::string> message;
+    std::optional<std::uint64_t> roomId;
+    std::optional<std::uint64_t> playerId;
+    std::optional<std::string> playerName;
 
     static std::optional<RematchNotification> fromJson(
         const nlohmann::json& payload
@@ -674,7 +741,12 @@ struct RematchNotification {
     }
 
     nlohmann::json toJson() const {
-        return {{"status", status}};
+        nlohmann::json payload = {{"status", status}};
+        if (message) payload["message"] = *message;
+        if (roomId) payload["room_id"] = *roomId;
+        if (playerId) payload["player_id"] = *playerId;
+        if (playerName) payload["player_name"] = *playerName;
+        return payload;
     }
 };
 
