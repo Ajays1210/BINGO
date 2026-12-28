@@ -85,10 +85,10 @@ void TcpServer::handleJoinRoom(
                 roomId, RoomPlayer{playerId, playerName});
 
             if (success) {
-                playerCount = locked.state->room.getPlayerCount();
+                playerCount = locked.state->getPlayerCount();
 
                 for (const auto& roomPlayer :
-                     locked.state->room.getPlayers()) {
+                     locked.state->getPlayers()) {
                     if (roomPlayer.playerId != playerId) {
                         waitingPlayerId = roomPlayer.playerId;
                         break;
