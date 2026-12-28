@@ -2,7 +2,6 @@
 
 #include "bingo/network/TcpConnection.h"
 #include "bingo/protocol/Message.h"
-#include "bingo/server/Game.h"
 
 #include <exception>
 #include <iostream>
@@ -36,6 +35,9 @@ TcpServer::LockedRoom TcpServer::lockRoomOf(std::uint64_t playerId) {
             }
 
             room.state = lobby.find(room.id);
+            if (!room.state) {
+                return {};
+            }
         }
 
         // Wait without holding the registry, then check nothing changed.
@@ -43,9 +45,45 @@ TcpServer::LockedRoom TcpServer::lockRoomOf(std::uint64_t playerId) {
 
         std::lock_guard<std::mutex> lock(roomMembershipMutex);
 
-        if (lobby.roomIdOf(playerId) == room.id) {
+        if (lobby.roomIdOf(playerId) == room.id &&
+            lobby.find(room.id) == room.state) {
             return room;
         }
+    }
+}
+
+TcpServer::LockedRoom TcpServer::lockRoomById(std::uint64_t roomId) {
+    if (roomId == 0) {
+        return {};
+    }
+
+    while (true) {
+        LockedRoom room;
+        room.id = roomId;
+
+        {
+            std::lock_guard<std::mutex> lock(roomMembershipMutex);
+            room.state = lobby.find(roomId);
+
+            if (!room.state) {
+                return {};
+            }
+        }
+
+        // Joining a room must serialize with ready, leave, disconnect, move,
+        // and rematch operations just like requests from existing members.
+        room.lock = std::unique_lock<std::mutex>(room.state->mutex);
+
+        {
+            std::lock_guard<std::mutex> lock(roomMembershipMutex);
+
+            if (lobby.find(roomId) == room.state) {
+                return room;
+            }
+        }
+
+        // The room was removed while this thread waited for its mutex.
+        // Release the stale state lock and retry the lookup.
     }
 }
 
@@ -81,10 +119,11 @@ void TcpServer::skipExpiredTurns() {
         const auto now = Clock::now();
 
         for (const auto& [roomId, state] : lobby.rooms()) {
+            (void)roomId;
             if (state->game && state->turnDeadline &&
                 *state->turnDeadline <= now) {
                 expiredPlayers.push_back(state->game->getCurrentPlayerId());
-                }
+            }
         }
     }
 
@@ -107,15 +146,15 @@ void TcpServer::skipExpiredTurns() {
             if (!game || !room.state->turnDeadline ||
                 *room.state->turnDeadline > Clock::now()) {
                 continue;
-                }
+            }
 
             game->skipTurn();
             room.state->turnDeadline = Clock::now() + turnTimeout;
 
             message.payload = {
-                    {"room_id", room.id},
-                    {"skipped_player_id", playerId},
-                    {"next_player_id", game->getCurrentPlayerId()}
+                {"room_id", room.id},
+                {"skipped_player_id", playerId},
+                {"next_player_id", game->getCurrentPlayerId()}
             };
 
             for (const auto& player : game->getPlayers()) {
