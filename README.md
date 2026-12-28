@@ -315,7 +315,8 @@ ctest --test-dir build --output-on-failure
 |---|---|
 | ProtocolTests | Message serialization and validation |
 | PayloadTests | Typed protocol payload parsing and validation |
-| FrameTests | TCP message framing |
+| FrameTests | TCP frame encoding validation |
+| TcpConnectionTests | Production TCP frame parsing, including partial and multiple frames and invalid lengths |
 | LobbyTests | Room create, join, ready and leave rules |
 | RoomExitTests | Leaving rooms and room lifecycle |
 | GameTests | Bingo game logic |
