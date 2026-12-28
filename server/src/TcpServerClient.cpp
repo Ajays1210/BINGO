@@ -108,12 +108,13 @@ void TcpServer::handleClient(
         response.type = bingo::protocol::MessageType::CONNECTED;
         response.requestId = message.requestId;
 
-        response.payload = {
-            {"status", "success"},
-            {"message", "Connected to BINGO Server"},
-            {"player_id", playerId},
-            {"player_name", playerName}
-        };
+        response.payload = bingo::protocol::ConnectedResponse{
+            playerId,
+            playerName
+        }.toJson();
+
+        response.payload["status"] = "success";
+        response.payload["message"] = "Connected to BINGO Server";
 
         if (!sendToPlayer(playerId, response)) {
             throw std::runtime_error(
