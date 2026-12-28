@@ -86,7 +86,7 @@ ConnectionStartResult ClientConnection::start(
     if (argc > 3 ||
         (argc == 3 && !bingo::network::parsePort(argv[2], port))) {
         std::cerr << "Usage: bingo_client [SERVER_IP] [PORT]\n";
-        return {false, 1, 0};
+        return {false, 1, 0, {}, false};
     }
 
     // Start signal handling before requesting any terminal input.
@@ -144,7 +144,7 @@ ConnectionStartResult ClientConnection::start(
     );
 
     if (!playerNameInput.has_value()) {
-        return {false, 130, 0};
+        return {false, 130, 0, {}, false};
     }
 
     const std::string playerName = *playerNameInput;
@@ -158,7 +158,7 @@ ConnectionStartResult ClientConnection::start(
         std::cerr << "Player name cannot exceed "
                   << bingo::protocol::Message::MAX_PLAYER_NAME_LENGTH
                   << " characters.\n";
-        return {false, 1, 0};
+        return {false, 1, 0, {}, false};
     }
 
     std::cout << "\nConnecting to BINGO Server...\n";
@@ -177,7 +177,7 @@ ConnectionStartResult ClientConnection::start(
         );
 
         if (!serverAddressInput.has_value()) {
-            return {false, 130, 0};
+            return {false, 130, 0, {}, false};
         }
 
         serverAddress = *serverAddressInput;
@@ -200,7 +200,7 @@ ConnectionStartResult ClientConnection::start(
         std::lock_guard<std::mutex> lock(messages->mutex);
 
         if (messages->isStopped()) {
-            return {false, 130, 0};
+            return {false, 130, 0, {}, false};
         }
     }
 
@@ -232,7 +232,7 @@ ConnectionStartResult ClientConnection::start(
             std::lock_guard<std::mutex> lock(messages->mutex);
 
             if (messages->isStopped()) {
-                return {false, 130, 0};
+                return {false, 130, 0, {}, false};
             }
         }
 
@@ -243,7 +243,7 @@ ConnectionStartResult ClientConnection::start(
         std::lock_guard<std::mutex> lock(messages->mutex);
 
         if (messages->isStopped()) {
-            return {false, 130, 0};
+            return {false, 130, 0, {}, false};
         }
     }
 
