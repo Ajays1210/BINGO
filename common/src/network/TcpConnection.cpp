@@ -493,6 +493,7 @@ void TcpConnection::startWrite() {
 
     writeActive = true;
     writeTimedOut = false;
+    const auto generation = ++writeGeneration;
     ++activeOperations;
 
     auto self = shared_from_this();
@@ -503,8 +504,9 @@ void TcpConnection::startWrite() {
         writeTimer.async_wait(
             boost::asio::bind_executor(
                 strand,
-                [this, self](const boost::system::error_code& error) {
-                    if (error || !writeActive || asyncClosing) {
+                [this, self, generation](const boost::system::error_code& error) {
+                    if (error || generation != writeGeneration ||
+                        !writeActive || asyncClosing) {
                         return;
                     }
 
