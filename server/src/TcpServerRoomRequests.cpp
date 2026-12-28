@@ -113,7 +113,7 @@ void TcpServer::handleLobbyRequest(
     }
     else if (request.type == bingo::protocol::MessageType::LEAVE_ROOM) {
         std::cout << "Room " << locked.id << " closed: Player "
-                  << playerId << " left the room.\\n";
+                  << playerId << " left the room.\n";
     }
 }
 
