@@ -15,6 +15,7 @@ bool TcpServer::sendToPlayer(
     const bingo::protocol::Message& message
 ) {
     std::shared_ptr<ClientSession> session;
+    std::weak_ptr<ClientContext> weakContext;
 
     {
         std::lock_guard<std::mutex> lock(playersMutex);
@@ -23,13 +24,10 @@ bool TcpServer::sendToPlayer(
             return false;
         }
         session = it->second;
-    }
 
-    std::weak_ptr<ClientContext> weakContext;
-    {
-        const auto it = playerContexts.find(playerId);
-        if (it != playerContexts.end()) {
-            weakContext = it->second;
+        const auto contextIt = playerContexts.find(playerId);
+        if (contextIt != playerContexts.end()) {
+            weakContext = contextIt->second;
         }
     }
 
