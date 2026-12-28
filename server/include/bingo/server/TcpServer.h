@@ -6,6 +6,7 @@
 #include "bingo/server/Lobby.h"
 #include "bingo/server/LobbyProtocolAdapter.h"
 #include "bingo/server/Room.h"
+#include "bingo/server/ServerConfig.h"
 
 #include <boost/asio.hpp>
 
@@ -100,9 +101,7 @@ namespace bingo::server {
             std::unique_lock<std::mutex> lock;
         };
 
-        std::chrono::milliseconds turnTimeout{std::chrono::seconds(60)};
-        std::chrono::milliseconds idleTimeout{std::chrono::minutes(10)};
-        std::chrono::milliseconds waitingTimeout{std::chrono::minutes(30)};
+        ServerConfig config;
 
         // Room lock must be acquired before roomMembershipMutex. Both helpers
         // revalidate the room after acquiring its lock.
@@ -186,11 +185,16 @@ namespace bingo::server {
 
     public:
         // Connections are serviced concurrently by one Asio event loop.
-        static constexpr std::size_t MAX_CONNECTIONS = 64;
+        static constexpr std::size_t MAX_CONNECTIONS =
+            ServerConfig::DEFAULT_MAX_CONNECTIONS;
 
         TcpServer(
             boost::asio::io_context& ioContext,
             std::uint16_t port
+        );
+        TcpServer(
+            boost::asio::io_context& ioContext,
+            ServerConfig config
         );
 
         std::uint16_t getPort() const;
