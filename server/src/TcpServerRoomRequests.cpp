@@ -138,18 +138,23 @@ void TcpServer::handleJoinRoom(
                       << " joined Room " << roomId << ".\n";
         }
 
-        // The room mutex remains held until this function returns, so the
-        // membership event and its notification cannot be overtaken by a
-        // leave, disconnect, ready, or game-start event.
+        // Publish the same membership event to both room members. The
+        // recipient-specific flag lets the joining client avoid announcing
+        // that another player joined its room when it was the player joining.
+        bingo::protocol::Message notice;
+        notice.type = bingo::protocol::MessageType::PLAYER_JOINED;
+        notice.payload = {
+            {"room_id", roomId},
+            {"player_id", playerId},
+            {"player_name", playerName}
+        };
+
         if (waitingPlayerId != 0) {
-            bingo::protocol::Message notice;
-            notice.type = bingo::protocol::MessageType::PLAYER_JOINED;
-            notice.payload = {
-                {"room_id", roomId},
-                {"player_id", playerId},
-                {"player_name", playerName}
-            };
+            notice.payload["is_self"] = false;
             sendToPlayer(waitingPlayerId, notice);
+
+            notice.payload["is_self"] = true;
+            sendToPlayer(playerId, notice);
         }
     }
     else {
