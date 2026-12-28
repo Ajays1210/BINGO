@@ -143,7 +143,7 @@ void runReadyDisconnectScenario(int iteration) {
     require(
         !gameStartAfterDisconnect,
         "Iteration " + std::to_string(iteration) +
-            ": GAME_START arrived after PLAYER_DISCONNECTED"
+            ": GAME_START arrived after PLAYER_CONNECTION_LOST"
     );
 
     two.close();
