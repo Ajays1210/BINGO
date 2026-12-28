@@ -15,7 +15,7 @@
 #include <thread>
 
 namespace multiplayer_test {
-using TestTcpConnection;
+using ::TestTcpConnection;
 using bingo::protocol::Message;
 using bingo::protocol::MessageType;
 
