@@ -18,7 +18,7 @@ void TcpServer::handleRematch(
 ) {
     const LockedRoom room = lockRoomOf(playerId);
 
-    Lobby::HandleResult result;
+    LobbyProtocolAdapter::HandleResult result;
 
     {
         std::lock_guard<std::mutex> lock(roomMembershipMutex);
@@ -27,7 +27,7 @@ void TcpServer::handleRematch(
                 turnTimeout
             ).count();
 
-        result = lobby.handle(
+        result = LobbyProtocolAdapter::handle(lobby, 
             playerId,
             playerName,
             request,
@@ -43,7 +43,7 @@ void TcpServer::handleRematch(
     const bool notifiedOpponent = std::any_of(
         result.outgoingMessages.begin(),
         result.outgoingMessages.end(),
-        [playerId](const Lobby::OutgoingMessage& outgoing) {
+        [playerId](const LobbyProtocolAdapter::OutgoingMessage& outgoing) {
             return outgoing.recipientId != playerId &&
                    outgoing.message.type ==
                        bingo::protocol::MessageType::REMATCH;

@@ -261,6 +261,12 @@ The server manages:
 - Rematches.
 - Disconnect handling and room cleanup.
 
+The `Lobby` is a protocol-independent domain component: it owns room
+membership and lobby/game rules without depending on protocol message types.
+`LobbyProtocolAdapter` translates incoming protocol requests into Lobby
+operations and converts the results into outgoing protocol messages. The
+networking layer is responsible for delivering those messages.
+
 ### Common Networking and Protocol
 
 The common components provide TCP connection handling, JSON message serialization and validation, and TCP message framing.
@@ -275,7 +281,7 @@ The server lock order, room lifecycle synchronization, session locking, shutdown
 
 ## Testing
 
-The project contains **21 automated CTest suites**.
+The project contains **24 automated CTest suites**.
 
 Run all tests after building:
 
@@ -288,6 +294,7 @@ ctest --test-dir build --output-on-failure
 | Test Suite | Coverage |
 |---|---|
 | ProtocolTests | Message serialization and validation |
+| PayloadTests | Typed protocol payload parsing and validation |
 | FrameTests | TCP message framing |
 | LobbyTests | Room create, join, ready and leave rules |
 | RoomExitTests | Leaving rooms and room lifecycle |
@@ -308,6 +315,8 @@ ctest --test-dir build --output-on-failure
 | AutomatedMoveDisconnectTests | Move and disconnect synchronization |
 | AutomatedPartialFrameDisconnectTests | Partial-frame disconnect handling |
 | ClientNotificationTests | Client notification and workflow reliability |
+| RoomNotificationTests | Room join and readiness notifications |
+| ServerReliabilityTests | Connection capacity, idle cleanup, and timeout configuration |
 
 The suites include unit tests, TCP integration tests, automated multiplayer scenarios, protocol edge cases, concurrency scenarios, and disconnect handling.
 
@@ -331,11 +340,11 @@ It contains five jobs:
 
 | Job | Purpose |
 |---|---|
-| Linux Build and Tests | Standard Linux build and all 21 tests |
+| Linux Build and Tests | Standard Linux build and all 24 tests |
 | Static Analysis (clang-tidy) | C++ static analysis |
 | Linux Address and Undefined Behavior Sanitizers | ASan and UBSan testing |
 | Linux ThreadSanitizer | Thread and concurrency error detection |
-| Windows Build and Tests | Standard Windows build and all 21 tests |
+| Windows Build and Tests | Standard Windows build and all 24 tests |
 
 View workflow results: [GitHub Actions — BINGO CI](https://github.com/Ajays1210/BINGO/actions).
 

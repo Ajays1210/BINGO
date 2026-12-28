@@ -33,6 +33,14 @@ void TcpServer::setTimeouts(
     std::chrono::milliseconds idle,
     std::chrono::milliseconds waiting
 ) {
+    if (turn <= std::chrono::milliseconds::zero() ||
+        idle <= std::chrono::milliseconds::zero() ||
+        waiting <= std::chrono::milliseconds::zero()) {
+        throw std::invalid_argument(
+            "Server timeouts must all be greater than zero"
+        );
+    }
+
     turnTimeout = turn;
     idleTimeout = idle;
     waitingTimeout = waiting;

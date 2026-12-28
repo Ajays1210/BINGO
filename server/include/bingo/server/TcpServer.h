@@ -4,6 +4,7 @@
 #include "bingo/protocol/Message.h"
 #include "bingo/server/Game.h"
 #include "bingo/server/Lobby.h"
+#include "bingo/server/LobbyProtocolAdapter.h"
 #include "bingo/server/Room.h"
 
 #include <boost/asio.hpp>
@@ -193,7 +194,7 @@ namespace bingo::server {
         );
 
         std::uint16_t getPort() const;
-        // Call before run().
+        // Call before run(); all timeout values must be positive.
         void setTimeouts(
             std::chrono::milliseconds turn,
             std::chrono::milliseconds idle,

@@ -33,7 +33,7 @@ void TcpServer::handleLobbyRequest(
         locked = lockRoomOf(playerId);
     }
 
-    Lobby::HandleResult result;
+    LobbyProtocolAdapter::HandleResult result;
 
     {
         std::lock_guard<std::mutex> lock(roomMembershipMutex);
@@ -42,7 +42,7 @@ void TcpServer::handleLobbyRequest(
                 turnTimeout
             ).count();
 
-        result = lobby.handle(
+        result = LobbyProtocolAdapter::handle(lobby, 
             playerId,
             playerName,
             request,

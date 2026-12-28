@@ -50,6 +50,16 @@ Hold the room mutex while applying a room event and preparing its associated
 notifications. Do not retain references into `Lobby` after releasing the
 appropriate lock.
 
+## Lobby and protocol boundary
+
+`Lobby` contains room membership and game/lobby rules only; it does not
+include protocol message types or perform serialization. The
+`LobbyProtocolAdapter` translates protocol requests into Lobby operations
+and prepares outgoing protocol messages. Server request handlers invoke the
+adapter while holding the documented room and membership locks, then schedule
+network sends after the Lobby operation has returned. Keep socket operations
+and asynchronous delivery out of Lobby and the adapter.
+
 ## Player sessions and connections
 
 `players`, `clientSessions`, and `playerContexts` are protected together by

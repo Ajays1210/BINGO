@@ -19,7 +19,7 @@ void TcpServer::handleMove(
     // ordered outgoing messages for this move.
     const LockedRoom room = lockRoomOf(playerId);
 
-    Lobby::HandleResult result;
+    LobbyProtocolAdapter::HandleResult result;
 
     {
         std::lock_guard<std::mutex> lock(roomMembershipMutex);
@@ -28,7 +28,7 @@ void TcpServer::handleMove(
                 turnTimeout
             ).count();
 
-        result = lobby.handle(
+        result = LobbyProtocolAdapter::handle(lobby, 
             playerId,
             {},
             request,

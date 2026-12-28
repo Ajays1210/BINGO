@@ -11,6 +11,7 @@ add_library(bingo_server_core STATIC
         src/TcpServerRooms.cpp
         src/Room.cpp
         src/Lobby.cpp
+        src/LobbyProtocolAdapter.cpp
         src/Game.cpp
 )
 

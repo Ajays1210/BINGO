@@ -9,6 +9,7 @@ on:
       - review/accepted-socket-error-handling
       - review/architecture-refactor
       - review/async-server-typed-payloads
+      - review/phase-1-2-reliability
   pull_request:
     branches:
       - v2
