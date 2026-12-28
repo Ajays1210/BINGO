@@ -15,6 +15,17 @@ void expect(bool condition, const std::string& name) {
     failures += condition ? 0 : 1;
 }
 
+void finishCurrentGame(Lobby& lobby, std::uint64_t roomId) {
+    for (int number = 1; number <= 25; ++number) {
+        const auto state = lobby.find(roomId);
+        if (!state || !state->game || state->game->isGameOver()) {
+            break;
+        }
+
+        lobby.makeMove(state->game->getCurrentPlayerId(), number);
+    }
+}
+
 } // namespace
 
 int main() {
@@ -50,20 +61,28 @@ int main() {
            "No rematch during a game");
 
     const auto firstStarter = lobby.find(1001)->game->getCurrentPlayerId();
+    finishCurrentGame(lobby, 1001);
 
-    for (int number = 1; number <= 25; ++number) {
-        const auto game = lobby.find(1001)->game;
-        if (!game->isGameOver()) {
-            lobby.makeMove(game->getCurrentPlayerId(), number);
-        }
-    }
-
+    expect(lobby.find(1001)->game->isGameOver(),
+           "Game reaches its terminal state");
     expect(lobby.requestRematch(1) == Lobby::RematchStatus::WAITING,
-           "One vote waits");
+           "First rematch vote waits");
+    expect(lobby.requestRematch(1) == Lobby::RematchStatus::ALREADY_WAITING,
+           "Repeated rematch vote is idempotent");
     expect(lobby.requestRematch(2) == Lobby::RematchStatus::STARTED,
-           "Two votes start a game");
-    expect(lobby.find(1001)->game->getCurrentPlayerId() != firstStarter,
-           "Other player starts the rematch");
+           "Second player's vote starts the rematch");
+
+    const auto secondStarter = lobby.find(1001)->game->getCurrentPlayerId();
+    expect(secondStarter != firstStarter,
+           "Other player starts the first rematch");
+
+    finishCurrentGame(lobby, 1001);
+    expect(lobby.requestRematch(1) == Lobby::RematchStatus::WAITING,
+           "Next game accepts a fresh first vote");
+    expect(lobby.requestRematch(2) == Lobby::RematchStatus::STARTED,
+           "Next rematch starts after both fresh votes");
+    expect(lobby.find(1001)->game->getCurrentPlayerId() == firstStarter,
+           "Starting player rotates on consecutive rematches");
 
     expect(lobby.closeRoomOf(1) == 2, "Closing returns the opponent");
     expect(lobby.roomIdOf(1) == 0 && lobby.roomIdOf(2) == 0,
