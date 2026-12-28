@@ -37,14 +37,8 @@ void TcpServer::processClientRequest(
         return;
     }
     else if (request.type == bingo::protocol::MessageType::LEAVE_ROOM) {
-        if (releaseRoom(playerId, playerName, "left the room")) {
-            result.type = bingo::protocol::MessageType::ROOM_LEFT;
-            result.payload = {{"status", "success"}};
-        }
-        else {
-            result.type = bingo::protocol::MessageType::ERROR_MESSAGE;
-            result.payload = {{"message", "You are not in a room"}};
-        }
+        handleLobbyRequest(playerId, playerName, request);
+        return;
     }
     else {
         result.type = bingo::protocol::MessageType::ERROR_MESSAGE;
