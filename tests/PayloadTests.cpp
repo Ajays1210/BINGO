@@ -19,7 +19,7 @@ using bingo::protocol::ErrorResponse;
 using bingo::protocol::MoveResultResponse;
 
 bool testConnectRequestRoundTrip() {
-    const ConnectRequest request{"Player One"};
+    const ConnectRequest request{"Player One", std::nullopt};
     const auto parsed = ConnectRequest::fromJson(request.toJson());
 
     return parsed && parsed->playerName == request.playerName;
@@ -83,7 +83,7 @@ bool testMoveRequestRejectsFloatingPoint() {
 }
 
 bool testConnectedResponseRoundTrip() {
-    const ConnectedResponse response{42, "Player Two"};
+    const ConnectedResponse response{42, "Player Two", {}, {}, std::nullopt, false};
     const auto parsed = ConnectedResponse::fromJson(response.toJson());
 
     return parsed &&
@@ -99,7 +99,7 @@ bool testConnectedResponseRejectsZeroPlayerId() {
 }
 
 bool testConnectedResponseResumeFieldsRoundTrip() {
-    ConnectedResponse response{42, "Player Two"};
+    ConnectedResponse response{42, "Player Two", {}, {}, std::nullopt, false};
     response.resumeToken = "opaque-token";
     response.resumed = true;
     const auto parsed = ConnectedResponse::fromJson(response.toJson());
@@ -109,7 +109,7 @@ bool testConnectedResponseResumeFieldsRoundTrip() {
 
 
 bool testRoomSummaryRoundTrip() {
-    const RoomSummaryResponse response{1001, 2, 2};
+    const RoomSummaryResponse response{1001, 2, 2, std::nullopt, {}, {}};
     const auto parsed = RoomSummaryResponse::fromJson(response.toJson());
 
     return parsed &&
@@ -139,7 +139,7 @@ bool testErrorResponseRejectsNonStringMessage() {
 
 
 bool testMoveResultRoundTrip() {
-    const MoveResultResponse response{17};
+    const MoveResultResponse response{17, std::nullopt, std::nullopt, false, {}, {}};
     const auto parsed = MoveResultResponse::fromJson(response.toJson());
 
     return parsed && parsed->calledNumber == response.calledNumber;
