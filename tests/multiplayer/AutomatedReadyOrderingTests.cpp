@@ -1,3 +1,4 @@
+#include "../TestReceive.h"
 #include "MultiplayerTestHelpers.h"
 
 #include <barrier>
@@ -38,7 +39,7 @@ int main() try {
             int readyNotifications = 0;
             bool started = false;
             for (int messageIndex = 0; messageIndex < 3; ++messageIndex) {
-                const auto message = client->receiveMessage(std::chrono::seconds(3));
+                const auto message = receiveSkippingJoin(*client, std::chrono::seconds(3));
                 if (message.type == MessageType::PLAYER_READY) {
                     require(!started, "PLAYER_READY arrived after GAME_START");
                     ++readyNotifications;

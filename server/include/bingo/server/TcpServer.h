@@ -2,6 +2,8 @@
 #ifndef BINGO_TCP_SERVER_H
 #define BINGO_TCP_SERVER_H
 
+#include "bingo/protocol/Message.h"
+#include "bingo/server/Game.h"
 #include "bingo/server/RoomManager.h"
 
 #include <boost/asio.hpp>
@@ -123,6 +125,7 @@ namespace bingo::server {
 
         std::chrono::milliseconds turnTimeout{std::chrono::seconds(60)};
         std::chrono::milliseconds idleTimeout{std::chrono::minutes(10)};
+        std::chrono::milliseconds waitingTimeout{std::chrono::minutes(30)};
 
         // Locks the player's room; id is 0 if the player is not in one.
         LockedRoom lockRoomOf(std::uint64_t playerId);
@@ -195,6 +198,13 @@ namespace bingo::server {
             bingo::protocol::Message& result
         );
 
+        bingo::protocol::Message makeGameStart(
+            const Room& room,
+            std::uint64_t recipientId,
+            const Game::Board& board,
+            std::uint64_t currentPlayerId
+        ) const;
+
         void handlePlayerReady(
             std::uint64_t playerId,
             const std::string& playerName,
@@ -244,7 +254,8 @@ namespace bingo::server {
         // Call before run().
         void setTimeouts(
             std::chrono::milliseconds turn,
-            std::chrono::milliseconds idle
+            std::chrono::milliseconds idle,
+            std::chrono::milliseconds waiting = std::chrono::minutes(30)
         );
 
         void run();

@@ -1,4 +1,5 @@
 
+#include "../TestReceive.h"
 #include "MultiplayerTestHelpers.h"
 
 #include <chrono>
@@ -76,7 +77,7 @@ void runReadyDisconnectScenario(int iteration) {
         }
 
         try {
-            const auto message = two.receiveMessage(remaining);
+            const auto message = receiveSkippingJoin(two, remaining);
 
             if (message.type ==
                 bingo::protocol::MessageType::PLAYER_DISCONNECTED) {
@@ -114,7 +115,7 @@ void runReadyDisconnectScenario(int iteration) {
         }
 
         try {
-            const auto message = two.receiveMessage(remaining);
+            const auto message = receiveSkippingJoin(two, remaining);
 
             if (message.type ==
                 bingo::protocol::MessageType::PLAYER_READY) {

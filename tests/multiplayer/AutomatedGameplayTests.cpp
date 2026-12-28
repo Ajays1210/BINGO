@@ -1,4 +1,5 @@
 
+#include "../TestReceive.h"
 #include "bingo/network/TcpConnection.h"
 #include "bingo/protocol/Message.h"
 #include "bingo/server/TcpServer.h"
@@ -41,7 +42,7 @@ Message receiveExpected(
     MessageType expectedType,
     const std::string& description
 ) {
-    Message message = connection.receiveMessage();
+    Message message = receiveSkippingJoin(connection);
 
     require(
         message.type == expectedType,
@@ -103,7 +104,7 @@ std::uint64_t connectPlayer(
 
 Message receiveGameStart(TcpConnection& connection) {
     for (int i = 0; i < 5; ++i) {
-        Message message = connection.receiveMessage();
+        Message message = receiveSkippingJoin(connection);
 
         if (message.type == MessageType::GAME_START) {
             return message;
@@ -521,15 +522,7 @@ void runAutomatedMultiplayerTest() {
             "First rematch request should be waiting"
         );
 
-        // Both players receive the unsolicited waiting notification.
-        const Message waitingNotificationOne =
-            receiveExpectedRequest(
-                playerOne,
-                MessageType::REMATCH,
-                0,
-                "Player one rematch notification"
-            );
-
+        // Only the opponent receives the unsolicited waiting notification.
         const Message waitingNotificationTwo =
             receiveExpectedRequest(
                 playerTwo,
@@ -537,14 +530,6 @@ void runAutomatedMultiplayerTest() {
                 0,
                 "Player two rematch notification"
             );
-
-        require(
-            waitingNotificationOne.payload.value(
-                "status",
-                std::string{}
-            ) == "waiting",
-            "Player one received an invalid rematch notification"
-        );
 
         require(
             waitingNotificationTwo.payload.value(
@@ -555,7 +540,7 @@ void runAutomatedMultiplayerTest() {
         );
 
         require(
-            waitingNotificationOne.payload.at("player_id")
+            waitingNotificationTwo.payload.at("player_id")
                 .get<std::uint64_t>() == playerOneId,
             "Rematch notification contains the wrong requesting player"
         );

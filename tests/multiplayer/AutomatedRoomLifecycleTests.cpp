@@ -1,3 +1,4 @@
+#include "../TestReceive.h"
 #include "MultiplayerTestHelpers.h"
 #include <barrier>
 #include <iostream>
@@ -39,8 +40,8 @@ int main() try {
     std::thread joinOne([&]{ auto m=request(MessageType::JOIN_ROOM,21); m.payload={{"room_id",contested}}; gate.arrive_and_wait(); contenderOne.sendMessage(m); });
     std::thread joinTwo([&]{ auto m=request(MessageType::JOIN_ROOM,22); m.payload={{"room_id",contested}}; gate.arrive_and_wait(); contenderTwo.sendMessage(m); });
     gate.arrive_and_wait(); joinOne.join(); joinTwo.join();
-    const auto resultOne=contenderOne.receiveMessage(std::chrono::seconds(3));
-    const auto resultTwo=contenderTwo.receiveMessage(std::chrono::seconds(3));
+    const auto resultOne=receiveSkippingJoin(contenderOne, std::chrono::seconds(3));
+    const auto resultTwo=receiveSkippingJoin(contenderTwo, std::chrono::seconds(3));
     const int joined=static_cast<int>(resultOne.type==MessageType::ROOM_JOINED)+
                      static_cast<int>(resultTwo.type==MessageType::ROOM_JOINED);
     require(joined==1,"Exactly one contender must claim the final room slot");

@@ -62,6 +62,7 @@ add_library(bingo_network STATIC
         server/src/TcpServerRoomRequests.cpp
         server/src/TcpServerGameRequests.cpp
         server/src/TcpServerRematch.cpp
+        server/src/TcpServerGameStart.cpp
         server/src/TcpServerRooms.cpp
         server/src/Room.cpp
         server/src/RoomManager.cpp
@@ -445,3 +446,18 @@ set_project_options(bingo_automated_partial_frame_disconnect_tests)
 
 set_project_options(bingo_client_notification_tests)
 set_project_options(bingo_room_exit_tests)
+
+# Join/rematch notices and waiting-room timeout
+add_executable(bingo_room_notification_tests
+        tests/RoomNotificationTests.cpp
+)
+
+target_link_libraries(bingo_room_notification_tests PRIVATE
+        bingo_network
+)
+
+add_test(NAME RoomNotificationTests
+        COMMAND bingo_room_notification_tests
+)
+
+set_tests_properties(RoomNotificationTests PROPERTIES TIMEOUT 60)

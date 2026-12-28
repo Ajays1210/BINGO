@@ -5,6 +5,7 @@
 #include "bingo/protocol/Message.h"
 #include "bingo/server/Room.h"
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <iostream>
@@ -50,6 +51,19 @@ bool TcpServer::releaseRoom(
         games.erase(roomId);
         rematchRequests.erase(roomId);
         roomSync.erase(roomId);
+    }
+
+    // The opponent may have been waiting a long time. Start their idle
+    // period again so that they are not dropped as soon as the room closes.
+    if (remainingPlayerId != 0) {
+        std::lock_guard<std::mutex> lock(playersMutex);
+        const auto it = clientSessions.find(remainingPlayerId);
+
+        if (it != clientSessions.end()) {
+            it->second->lastActive.store(
+                std::chrono::steady_clock::now().time_since_epoch().count()
+            );
+        }
     }
 
     if (remainingPlayerId != 0 && !stopping.load()) {

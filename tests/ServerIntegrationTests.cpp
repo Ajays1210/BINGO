@@ -1,4 +1,5 @@
 
+#include "TestReceive.h"
 #include "bingo/network/TcpConnection.h"
 #include "bingo/protocol/Message.h"
 #include "bingo/server/TcpServer.h"
@@ -45,7 +46,7 @@ Message receiveExpected(
     MessageType expectedType,
     const std::string& description
 ) {
-    Message response = connection.receiveMessage();
+    Message response = receiveSkippingJoin(connection);
 
     if (response.type != expectedType) {
         throw std::runtime_error(
@@ -94,7 +95,7 @@ std::uint64_t connectPlayer(
 
 Message receiveGameStart(TcpConnection& connection) {
     for (int i = 0; i < 5; ++i) {
-        Message message = connection.receiveMessage();
+        Message message = receiveSkippingJoin(connection);
 
         if (message.type == MessageType::GAME_START) {
             return message;
@@ -185,7 +186,7 @@ void runHandshakeTimeoutTest() {
             // The client's timeout is longer than the server's
             // five-second handshake timeout.
             static_cast<void>(
-                idleClient.receiveMessage(std::chrono::seconds(8))
+                receiveSkippingJoin(idleClient, std::chrono::seconds(8))
             );
         }
         catch (const boost::system::system_error& exception) {
@@ -503,7 +504,7 @@ void runIntegrationTest() {
 
         bool playerTwoClosed = false;
         try {
-            static_cast<void>(playerTwo.receiveMessage());
+            static_cast<void>(receiveSkippingJoin(playerTwo));
         }
         catch (const std::exception&) {
             playerTwoClosed = true;
@@ -512,7 +513,7 @@ void runIntegrationTest() {
 
         bool playerThreeClosed = false;
         try {
-            static_cast<void>(playerThree.receiveMessage());
+            static_cast<void>(receiveSkippingJoin(playerThree));
         }
         catch (const std::exception&) {
             playerThreeClosed = true;
@@ -626,7 +627,7 @@ void runThreadLaunchFailureTest() {
 
         bool firstClientInterrupted = false;
         try {
-            static_cast<void>(firstClient.receiveMessage());
+            static_cast<void>(receiveSkippingJoin(firstClient));
         }
         catch (const std::exception&) {
             firstClientInterrupted = true;
@@ -830,7 +831,7 @@ void runConcurrentStopFailureTest() {
 
         bool firstClientInterrupted = false;
         try {
-            static_cast<void>(firstClient.receiveMessage());
+            static_cast<void>(receiveSkippingJoin(firstClient));
         }
         catch (const std::exception&) {
             firstClientInterrupted = true;

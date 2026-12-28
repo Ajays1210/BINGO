@@ -67,10 +67,13 @@ TcpConnection::TcpConnection(boost::asio::io_context& ioContext)
       strand(ioContext.get_executor()) {
 }
 
-TcpConnection::TcpConnection(TcpSocket&& acceptedSocket)
-    : socket(std::move(acceptedSocket)),
-      strand(boost::asio::make_strand(socket.get_executor())) {
+    TcpConnection::TcpConnection(TcpSocket&& acceptedSocket)
+        : socket(std::move(acceptedSocket)),
+          strand(boost::asio::make_strand(socket.get_executor())) {
     if (socket.is_open()) {
+        // Lets sendMessage enforce SEND_TIMEOUT on every platform.
+        boost::system::error_code ignored;
+        socket.non_blocking(true, ignored);
         publishedState.store(State::Open);
     }
 }
@@ -82,12 +85,13 @@ void TcpConnection::connect(const std::string& host, std::uint16_t port) {
         expected == Mode::Asynchronous) {
         throw std::logic_error(
             "Cannot use synchronous connect in asynchronous mode");
-    }
+        }
 
     boost::asio::ip::tcp::resolver syncResolver(socket.get_executor());
     const auto endpoints = syncResolver.resolve(host, std::to_string(port));
 
     boost::asio::connect(socket, endpoints);
+    socket.non_blocking(true);
 
     publishedState.store(State::Open, std::memory_order_release);
 }
@@ -229,7 +233,7 @@ void TcpConnection::asyncConnect(
 }
 
 void TcpConnection::sendMessage(
-    const bingo::protocol::Message& message) {
+        const bingo::protocol::Message& message) {
 
     Mode expected = Mode::Unselected;
 
@@ -237,16 +241,13 @@ void TcpConnection::sendMessage(
         expected == Mode::Asynchronous) {
         throw std::logic_error(
             "Cannot use synchronous send in asynchronous mode");
-    }
+        }
 
     std::lock_guard<std::mutex> lock(sendCloseMutex);
 
     const auto frame =
         bingo::protocol::Frame::encode(message.serialize());
 
-#ifdef _WIN32
-    boost::asio::write(socket, boost::asio::buffer(frame));
-#else
     // Bound the send so that a peer which stops reading cannot block the
     // caller (and every lock it holds) indefinitely.
     const auto deadline = std::chrono::steady_clock::now() + SEND_TIMEOUT;
@@ -261,37 +262,24 @@ void TcpConnection::sendMessage(
             throw boost::system::system_error(boost::asio::error::timed_out);
         }
 
-        pollfd descriptor{};
-        descriptor.fd = socket.native_handle();
-        descriptor.events = POLLOUT;
+        boost::system::error_code error;
+        const std::size_t written = socket.write_some(
+            boost::asio::buffer(frame.data() + sent, frame.size() - sent),
+            error);
 
-        const int ready = ::poll(&descriptor, 1, 50);
-        ssize_t written = 0;
-
-        if (ready > 0) {
-            written = ::send(
-                socket.native_handle(),
-                frame.data() + sent,
-                frame.size() - sent,
-                MSG_DONTWAIT | MSG_NOSIGNAL);
-        }
-
-        if (ready < 0 || written < 0) {
-            if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) {
-                continue;
+        if (error == boost::asio::error::would_block ||
+            error == boost::asio::error::try_again) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            continue;
             }
 
-            throw boost::system::system_error(
-                boost::system::error_code(
-                    errno,
-                    boost::system::generic_category()));
+        if (error && error != boost::asio::error::interrupted) {
+            throw boost::system::system_error(error);
         }
 
-        sent += static_cast<std::size_t>(written);
+        sent += written;
     }
-#endif
 }
-
 
 bingo::protocol::Message TcpConnection::receiveMessage(
     std::chrono::milliseconds timeout) {
@@ -438,6 +426,12 @@ bingo::protocol::Message TcpConnection::receiveMessage(
                     output + received,
                     length - received),
                 error);
+
+            // The socket is non-blocking, so "readable" can be a false alarm.
+            if (error == boost::asio::error::would_block ||
+                error == boost::asio::error::try_again) {
+                continue;
+            }
 
             if (error) {
                 throw boost::system::system_error(error);

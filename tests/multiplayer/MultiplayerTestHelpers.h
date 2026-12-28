@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../TestReceive.h"
 #include "bingo/network/TcpConnection.h"
 #include "bingo/protocol/Message.h"
 #include "bingo/server/TcpServer.h"
@@ -28,7 +29,10 @@ inline Message request(MessageType type, std::uint64_t id) {
 
 inline Message receive(TcpConnection& c, MessageType type,
                        const std::string& what) {
-    auto m = c.receiveMessage(std::chrono::seconds(3));
+    const auto timeout = std::chrono::seconds(3);
+    auto m = type == MessageType::PLAYER_JOINED
+        ? c.receiveMessage(timeout)
+        : receiveSkippingJoin(c, timeout);
     require(m.type == type, what + ": unexpected message type");
     return m;
 }

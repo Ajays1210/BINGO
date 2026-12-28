@@ -1,3 +1,4 @@
+#include "../TestReceive.h"
 #include "MultiplayerTestHelpers.h"
 #include <barrier>
 #include <iostream>
@@ -11,7 +12,7 @@ static std::uint64_t setupGame(TcpConnection& a, TcpConnection& b,
     r=request(MessageType::PLAYER_READY,40); b.sendMessage(r);
     // Readiness notifications precede GAME_START on each peer.
     std::uint64_t first=0;
-    for(auto* c:{&a,&b}) { bool started=false; for(int i=0;i<3&&!started;++i) { auto m=c->receiveMessage(std::chrono::seconds(3)); if(m.type==MessageType::GAME_START) { started=true; if(m.payload.at("player_id").get<std::uint64_t>()==aid) first=m.payload.at("current_player_id").get<std::uint64_t>(); } else require(m.type==MessageType::PLAYER_READY,"Unexpected startup notification"); } require(started,"GAME_START missing"); }
+    for(auto* c:{&a,&b}) { bool started=false; for(int i=0;i<3&&!started;++i) { auto m=receiveSkippingJoin(*c, std::chrono::seconds(3)); if(m.type==MessageType::GAME_START) { started=true; if(m.payload.at("player_id").get<std::uint64_t>()==aid) first=m.payload.at("current_player_id").get<std::uint64_t>(); } else require(m.type==MessageType::PLAYER_READY,"Unexpected startup notification"); } require(started,"GAME_START missing"); }
     return first;
 }
 int main() try {
@@ -54,7 +55,7 @@ int main() try {
             bool response=false, disconnected=false;
             int waitingNotifications=0;
             while(!response || !disconnected) {
-                const auto message=p.receiveMessage(std::chrono::seconds(3));
+                const auto message=receiveSkippingJoin(p, std::chrono::seconds(3));
                 if(message.type==MessageType::REMATCH || message.type==MessageType::ERROR_MESSAGE) {
                     if(message.requestId==50) {
                         require(!response,"Duplicate rematch response"); response=true;
@@ -73,7 +74,7 @@ int main() try {
                     disconnected=true;
                 } else throw std::runtime_error("Unexpected message in rematch/disconnect race");
             }
-            try { static_cast<void>(p.receiveMessage(std::chrono::milliseconds(100))); throw std::runtime_error("Stale rematch message after disconnect"); }
+            try { static_cast<void>(receiveSkippingJoin(p, std::chrono::milliseconds(100))); throw std::runtime_error("Stale rematch message after disconnect"); }
             catch(const boost::system::system_error& error) { require(error.code()==boost::asio::error::timed_out,"Unexpected socket failure after disconnect"); }
         } else {
             q.close();

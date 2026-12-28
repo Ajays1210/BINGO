@@ -1,4 +1,3 @@
-
 #include "bingo/server/TcpServer.h"
 
 #include "bingo/protocol/Message.h"
@@ -78,18 +77,8 @@ void TcpServer::handleRematch(
 
                     outgoingMessages.emplace_back(playerId, result);
 
-                    nlohmann::json gamePlayers =
-                        nlohmann::json::array();
-
-                    for (const auto& roomPlayer : roomPlayers) {
-                        gamePlayers.push_back({
-                            {"player_id", roomPlayer.playerId},
-                            {"player_name", roomPlayer.playerName}
-                        });
-                    }
-
-                    // Prepare every GAME_START message before publishing
-                    // the startup marker or replacing the active game.
+                    // Prepare every GAME_START message before replacing
+                    // the active game.
                     for (const auto& roomPlayer : roomPlayers) {
                         const Game::Board* board =
                             newGame->getBoard(roomPlayer.playerId);
@@ -100,29 +89,10 @@ void TcpServer::handleRematch(
                             );
                         }
 
-                        bingo::protocol::Message startMessage;
-
-                        startMessage.type =
-                            bingo::protocol::MessageType::GAME_START;
-
-                        startMessage.requestId = 0;
-
-                        startMessage.payload = {
-                            {"room_id", roomId},
-                            {"player_id", roomPlayer.playerId},
-                            {"players", gamePlayers},
-                            {"board", *board},
-                            {"current_player_id",
-                             newGame->getCurrentPlayerId()},
-                            {"turn_seconds",
-                             std::chrono::duration_cast<std::chrono::seconds>(
-                                 turnTimeout
-                             ).count()}
-                        };
-
                         outgoingMessages.emplace_back(
                             roomPlayer.playerId,
-                            std::move(startMessage)
+                            makeGameStart(*room, roomPlayer.playerId, *board,
+                                          newGame->getCurrentPlayerId())
                         );
                     }
 
@@ -159,11 +129,14 @@ void TcpServer::handleRematch(
                         {"room_id", roomId}
                     };
 
+                    // Only the opponent: the requester already has a reply.
                     for (const auto& roomPlayer : roomPlayers) {
-                        outgoingMessages.emplace_back(
-                            roomPlayer.playerId,
-                            waitingMessage
-                        );
+                        if (roomPlayer.playerId != playerId) {
+                            outgoingMessages.emplace_back(
+                                roomPlayer.playerId,
+                                waitingMessage
+                            );
+                        }
                     }
                 }
             }
