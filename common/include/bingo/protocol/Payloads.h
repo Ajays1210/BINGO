@@ -306,7 +306,10 @@ struct PlayerReadyNotification {
         }
 
         return PlayerReadyNotification{
-            payload.at("player_name").get<std::string>()
+            payload.at("player_name").get<std::string>(),
+            std::nullopt,
+            std::nullopt,
+            true
         };
     }
 
@@ -350,7 +353,10 @@ struct RoomSummaryResponse {
         return RoomSummaryResponse{
             *roomId,
             static_cast<std::size_t>(*playerCount),
-            static_cast<std::size_t>(*maxPlayers)
+            static_cast<std::size_t>(*maxPlayers),
+            std::nullopt,
+            {},
+            {}
         };
     }
 
@@ -424,7 +430,14 @@ struct MoveResultResponse {
             if (number < 1 || number > 25) {
                 return std::nullopt;
             }
-            return MoveResultResponse{static_cast<int>(number)};
+            return MoveResultResponse{
+                static_cast<int>(number),
+                std::nullopt,
+                std::nullopt,
+                false,
+                {},
+                {}
+            };
         }
 
         const auto number = value.get<std::int64_t>();
@@ -432,7 +445,14 @@ struct MoveResultResponse {
             return std::nullopt;
         }
 
-        return MoveResultResponse{static_cast<int>(number)};
+        return MoveResultResponse{
+                static_cast<int>(number),
+                std::nullopt,
+                std::nullopt,
+                false,
+                {},
+                {}
+            };
     }
 
     nlohmann::json toJson() const {
@@ -662,7 +682,11 @@ struct TurnSkippedNotification {
     ) {
         const auto next = detail::readUnsigned(payload, "next_player_id");
         if (!next || *next == 0) return std::nullopt;
-        return TurnSkippedNotification{*next};
+        return TurnSkippedNotification{
+            *next,
+            std::nullopt,
+            std::nullopt
+        };
     }
 
     nlohmann::json toJson() const {
@@ -726,7 +750,11 @@ struct GameStateNotification {
             *caller, *called, *next,
             static_cast<std::size_t>(*lines),
             payload.at("game_over").get<bool>(),
-            *board, std::move(history)
+            *board, std::move(history),
+            std::nullopt,
+            std::nullopt,
+            false,
+            std::nullopt
         };
     }
 
@@ -781,7 +809,12 @@ struct GameOverNotification {
         const bool tie = payload.at("tie").get<bool>();
         if (tie == winner.has_value()) return std::nullopt;
 
-        return GameOverNotification{tie, winner};
+        return GameOverNotification{
+            tie,
+            winner,
+            std::nullopt,
+            true
+        };
     }
 
     nlohmann::json toJson() const {
@@ -815,7 +848,12 @@ struct PlayerDisconnectedNotification {
         if (payload.contains("message")) {
             text = payload.at("message").get<std::string>();
         }
-        return PlayerDisconnectedNotification{std::move(text)};
+        return PlayerDisconnectedNotification{
+            std::move(text),
+            std::nullopt,
+            std::nullopt,
+            std::nullopt
+        };
     }
 
     nlohmann::json toJson() const {
@@ -843,7 +881,11 @@ struct RematchNotification {
             return std::nullopt;
         }
         return RematchNotification{
-            payload.at("status").get<std::string>()
+            payload.at("status").get<std::string>(),
+            std::nullopt,
+            std::nullopt,
+            std::nullopt,
+            std::nullopt
         };
     }
 
