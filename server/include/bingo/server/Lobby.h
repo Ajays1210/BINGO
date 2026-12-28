@@ -1,0 +1,56 @@
+#ifndef BINGO_LOBBY_H
+#define BINGO_LOBBY_H
+
+#include "bingo/server/RoomState.h"
+
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <unordered_map>
+#include <unordered_set>
+
+namespace bingo::server {
+
+    // Who is in which room, and the rules for getting in and out. It knows
+    // nothing about sockets and is not thread safe: the caller locks it.
+    class Lobby {
+    public:
+        using Rooms =
+            std::unordered_map<std::uint64_t, std::shared_ptr<RoomState>>;
+
+        // Returns the new room's ID, or nothing if the player is invalid or
+        // already in a room.
+        std::optional<std::uint64_t> createRoom(const RoomPlayer& player);
+
+        // False if the room is unknown or full, or the player is invalid or
+        // already in a room.
+        bool joinRoom(std::uint64_t roomId, const RoomPlayer& player);
+
+        // Marks the player ready, and starts the game once both are. False if
+        // the room is not full or the player is already ready.
+        bool setReady(std::uint64_t playerId);
+
+        // Closes the player's room, removing both players. Returns the other
+        // player's ID, or 0 if there was none.
+        std::uint64_t closeRoomOf(std::uint64_t playerId);
+
+        // 0 if the player is not in a room.
+        std::uint64_t roomIdOf(std::uint64_t playerId) const;
+
+        // Null if there is no such room.
+        std::shared_ptr<RoomState> find(std::uint64_t roomId) const;
+
+        // Players in a room whose game has not started.
+        std::unordered_set<std::uint64_t> waitingPlayers() const;
+
+        const Rooms& rooms() const;
+
+    private:
+        std::uint64_t nextRoomId = 1001;
+        Rooms roomsById;
+        std::unordered_map<std::uint64_t, std::uint64_t> playerRooms;
+    };
+
+}
+
+#endif

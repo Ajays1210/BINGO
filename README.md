@@ -285,7 +285,7 @@ ctest --test-dir build --output-on-failure
 |---|---|
 | ProtocolTests | Message serialization and validation |
 | FrameTests | TCP message framing |
-| RoomTests | Room management |
+| LobbyTests | Room create, join, ready and leave rules |
 | RoomExitTests | Leaving rooms and room lifecycle |
 | GameTests | Bingo game logic |
 | TcpConnectionTests | TCP connection behavior |

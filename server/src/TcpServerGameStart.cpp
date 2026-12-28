@@ -73,34 +73,29 @@ void TcpServer::handlePlayerReady(
         std::lock_guard<std::mutex> lock(roomMembershipMutex);
 
         if (roomId != 0) {
-            success = roomManager.setPlayerReady(roomId, playerId);
+            success = lobby.setReady(playerId);
+        }
 
-            if (success) {
-                room = roomManager.getRoom(roomId);
-            }
+        if (success) {
+            room = locked.state->room;
 
-            if (success && room.has_value()) {
-                if (room->areAllPlayersReady()) {
-                    auto game = std::make_shared<Game>(room->getPlayers());
-                    locked.state->game = game;
+            if (const auto& game = locked.state->game) {
+                currentPlayerId = game->getCurrentPlayerId();
 
-                    currentPlayerId = game->getCurrentPlayerId();
+                for (std::size_t i = 0; i < Room::MAX_PLAYERS; ++i) {
+                    const Game::Board* board =
+                        game->getBoard(room->getPlayers()[i].playerId);
 
-                    for (std::size_t i = 0; i < Room::MAX_PLAYERS; ++i) {
-                        const Game::Board* board =
-                            game->getBoard(room->getPlayers()[i].playerId);
-
-                        if (board == nullptr) {
-                            throw std::runtime_error(
-                                "Failed to retrieve player board"
-                            );
-                        }
-
-                        boards[i] = *board;
+                    if (board == nullptr) {
+                        throw std::runtime_error(
+                            "Failed to retrieve player board"
+                        );
                     }
 
-                    gameStarting = true;
+                    boards[i] = *board;
                 }
+
+                gameStarting = true;
             }
         }
     }
