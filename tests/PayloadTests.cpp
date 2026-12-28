@@ -280,13 +280,18 @@ bool testPlayerDisconnectedPayload() {
 }
 
 bool testRematchRequestAcceptsOptionalRoomId() {
-    const auto omitted = bingo::protocol::RematchRequest::fromJson({});
+    const auto omitted = bingo::protocol::RematchRequest::fromJson(
+        nlohmann::json::object());
     const auto included =
         bingo::protocol::RematchRequest::fromJson({{"room_id", 1001}});
-    return omitted && !omitted->roomId && included &&
-           included->roomId == 1001 &&
-           bingo::protocol::RematchRequest::fromJson(included->toJson())
-               ->roomId == 1001;
+    if (!omitted || omitted->roomId || !included ||
+        included->roomId != 1001) {
+        return false;
+    }
+
+    const auto roundTrip =
+        bingo::protocol::RematchRequest::fromJson(included->toJson());
+    return roundTrip && roundTrip->roomId == 1001;
 }
 
 bool testRematchRequestRejectsMalformedRoomId() {
