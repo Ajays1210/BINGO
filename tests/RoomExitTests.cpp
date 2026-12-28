@@ -72,8 +72,13 @@ void testLeaveRoom(boost::asio::io_context& io, std::uint16_t port) {
             "opponent must be able to create again");
 }
 
-void testTimers(boost::asio::io_context& io) {
-    bingo::server::TcpServer server(io, 0);
+void testTimers() {
+    // Each TcpServer owns its event-loop lifetime in this integration test.
+    // Sharing the main test server's io_context would make this server's
+    // run() wait for the main server's outstanding accept/timer operations
+    // even after this server has been stopped.
+    boost::asio::io_context serverIo;
+    bingo::server::TcpServer server(serverIo, 0);
     server.setTimeouts(std::chrono::milliseconds(300),
                        std::chrono::milliseconds(1500));
     std::thread serverThread([&server] { server.run(); });
@@ -125,8 +130,11 @@ void testTimers(boost::asio::io_context& io) {
     serverThread.join();
 }
 
-    void testWaitingHostStays(boost::asio::io_context& io) {
-    bingo::server::TcpServer server(io, 0);
+    void testWaitingHostStays() {
+    // Keep this server's run() isolated so stop() can drain its own handlers
+    // and the test thread can join without waiting for another server.
+    boost::asio::io_context serverIo;
+    bingo::server::TcpServer server(serverIo, 0);
     server.setTimeouts(std::chrono::seconds(60),
                        std::chrono::milliseconds(500));
     std::thread serverThread([&server] { server.run(); });
@@ -273,8 +281,8 @@ int main() {
 
     try {
         testLeaveRoom(io, server.getPort());
-        testTimers(io);
-        testWaitingHostStays(io);
+        testTimers();
+        testWaitingHostStays();
         testDiscovery();
         testSendTimeout(io);
         std::cout << "Room exit and send timeout tests passed.\n";
