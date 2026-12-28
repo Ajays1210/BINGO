@@ -2,6 +2,7 @@
 
 #include "bingo/network/TcpConnection.h"
 #include "bingo/protocol/Message.h"
+#include "bingo/protocol/Payloads.h"
 #include "bingo/server/Room.h"
 
 #include <chrono>
@@ -51,12 +52,13 @@ bool TcpServer::releaseRoom(
         bingo::protocol::Message notice;
         notice.type = bingo::protocol::MessageType::PLAYER_DISCONNECTED;
         notice.requestId = 0;
-        notice.payload = {
-            {"room_id", roomId},
-            {"player_id", playerId},
-            {"player_name", playerName},
-            {"message", playerName + " " + reason}
-        };
+        notice.payload =
+            bingo::protocol::PlayerDisconnectedNotification{
+                playerName + " " + reason
+            }.toJson();
+        notice.payload["room_id"] = roomId;
+        notice.payload["player_id"] = playerId;
+        notice.payload["player_name"] = playerName;
 
         if (!sendToPlayer(remainingPlayerId, notice) && !stopping.load()) {
             std::cerr << "Could not notify Player " << remainingPlayerId
