@@ -1,22 +1,12 @@
 #include "bingo/server/TcpServer.h"
 
 #include "bingo/protocol/Message.h"
-#include "bingo/server/Game.h"
 #include "bingo/server/Room.h"
 
-#include <nlohmann/json.hpp>
-
-#include <array>
-#include <cstddef>
 #include <cstdint>
 #include <iostream>
-#include <memory>
 #include <mutex>
-#include <optional>
-#include <stdexcept>
 #include <string>
-#include <utility>
-#include <vector>
 
 namespace bingo::server {
 
@@ -70,19 +60,17 @@ void TcpServer::handleJoinRoom(
     const bingo::protocol::Message& request,
     bingo::protocol::Message& result
 ) {
-    bool success = false;
+    bool validRoomId = false;
     std::uint64_t roomId = 0;
-    std::size_t playerCount = 0;
 
     if (request.payload.contains("room_id") &&
         (request.payload["room_id"].is_number_unsigned() ||
          request.payload["room_id"].is_number_integer())) {
-
         const auto& roomValue = request.payload["room_id"];
 
         if (roomValue.is_number_unsigned()) {
             roomId = roomValue.get<std::uint64_t>();
-            success = roomId > 0;
+            validRoomId = roomId != 0;
         }
         else {
             const std::int64_t signedRoomId =
@@ -90,17 +78,37 @@ void TcpServer::handleJoinRoom(
 
             if (signedRoomId > 0) {
                 roomId = static_cast<std::uint64_t>(signedRoomId);
-                success = true;
+                validRoomId = true;
             }
         }
     }
 
-    if (success) {
-        std::lock_guard<std::mutex> lock(roomMembershipMutex);
-        success = lobby.joinRoom(roomId, RoomPlayer{playerId, playerName});
+    bool success = false;
+    std::size_t playerCount = 0;
+    std::uint64_t waitingPlayerId = 0;
 
-        if (success) {
-            playerCount = lobby.find(roomId)->room.getPlayerCount();
+    if (validRoomId) {
+        // Lock the target room before changing its membership. This preserves
+        // the same room-mutex -> registry-mutex order used by leave, ready,
+        // disconnect, gameplay, and rematch handlers.
+        const LockedRoom locked = lockRoomById(roomId);
+
+        if (locked.id == roomId) {
+            std::lock_guard<std::mutex> lock(roomMembershipMutex);
+            success = lobby.joinRoom(
+                roomId, RoomPlayer{playerId, playerName});
+
+            if (success) {
+                playerCount = locked.state->room.getPlayerCount();
+
+                for (const auto& roomPlayer :
+                     locked.state->room.getPlayers()) {
+                    if (roomPlayer.playerId != playerId) {
+                        waitingPlayerId = roomPlayer.playerId;
+                        break;
+                    }
+                }
+            }
         }
     }
 
@@ -121,21 +129,9 @@ void TcpServer::handleJoinRoom(
                       << " joined Room " << roomId << ".\n";
         }
 
-        // Tell the player who was already waiting. The room lock stops the
-        // room changing between the lookup and the send.
-        const LockedRoom locked = lockRoomOf(playerId);
-        std::uint64_t waitingPlayerId = 0;
-
-        if (locked.id == roomId) {
-            std::lock_guard<std::mutex> lock(roomMembershipMutex);
-
-            for (const auto& roomPlayer : locked.state->room.getPlayers()) {
-                if (roomPlayer.playerId != playerId) {
-                    waitingPlayerId = roomPlayer.playerId;
-                }
-            }
-        }
-
+        // The room mutex remains held until this function returns, so the
+        // membership event and its notification cannot be overtaken by a
+        // leave, disconnect, ready, or game-start event.
         if (waitingPlayerId != 0) {
             bingo::protocol::Message notice;
             notice.type = bingo::protocol::MessageType::PLAYER_JOINED;
