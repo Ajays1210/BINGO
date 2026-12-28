@@ -288,6 +288,7 @@ ctest --test-dir build --output-on-failure
 | Test Suite | Coverage |
 |---|---|
 | ProtocolTests | Message serialization and validation |
+| PayloadTests | Typed protocol payload parsing and validation |
 | FrameTests | TCP message framing |
 | LobbyTests | Room create, join, ready and leave rules |
 | RoomExitTests | Leaving rooms and room lifecycle |
