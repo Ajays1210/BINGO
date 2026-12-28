@@ -18,21 +18,17 @@ void TcpServer::processClientRequest(
             "Client request ID cannot be zero"
         );
     }
+    if (request.type == bingo::protocol::MessageType::CREATE_ROOM ||
+        request.type == bingo::protocol::MessageType::JOIN_ROOM ||
+        request.type == bingo::protocol::MessageType::PLAYER_READY) {
+        handleLobbyRequest(playerId, playerName, request);
+        return;
+    }
+
     bingo::protocol::Message result;
     result.requestId = request.requestId;
 
-    if (request.type == bingo::protocol::MessageType::CREATE_ROOM) {
-        handleCreateRoom(playerId, playerName, result);
-    }
-    else if (request.type == bingo::protocol::MessageType::JOIN_ROOM) {
-        handleJoinRoom(playerId, playerName, request, result);
-        return;
-    }
-    else if (request.type == bingo::protocol::MessageType::PLAYER_READY) {
-        handlePlayerReady(playerId, playerName, request);
-        return;
-    }
-    else if (request.type == bingo::protocol::MessageType::REMATCH) {
+    if (request.type == bingo::protocol::MessageType::REMATCH) {
         handleRematch(playerId, playerName, request);
         return;
     }
