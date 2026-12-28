@@ -123,18 +123,43 @@ int main() try {
         joinOldRoom.payload = {{"room_id", oldRoom}};
         observer.sendMessage(joinOldRoom);
 
-        const auto joinResult =
-            receiveSkippingJoin(observer, std::chrono::seconds(3));
-        require(joinResult.requestId == 30,
-                "Simultaneous disconnect produced the wrong join response ID");
+        Message joinResult;
+        bool gotJoinResult = false;
+        bool gotDisconnectNotice = false;
+
+        while (!gotJoinResult ||
+               (joinResult.type == MessageType::ROOM_JOINED &&
+                !gotDisconnectNotice)) {
+            const auto message =
+                receiveSkippingJoin(observer, std::chrono::seconds(3));
+
+            if (message.requestId == 30 &&
+                (message.type == MessageType::ROOM_JOINED ||
+                 message.type == MessageType::ERROR_MESSAGE)) {
+                require(!gotJoinResult,
+                        "Duplicate join response after simultaneous disconnect");
+                joinResult = message;
+                gotJoinResult = true;
+            }
+            else if (message.type == MessageType::PLAYER_DISCONNECTED) {
+                require(!gotDisconnectNotice,
+                        "Duplicate cleanup notice after simultaneous disconnect");
+                gotDisconnectNotice = true;
+            }
+            else {
+                throw std::runtime_error(
+                    "Unexpected message after simultaneous disconnect");
+            }
+        }
 
         if (joinResult.type == MessageType::ROOM_JOINED) {
-            receive(observer, MessageType::PLAYER_DISCONNECTED,
-                    "cleanup after simultaneous disconnect");
+            require(gotDisconnectNotice,
+                    "Joined observer did not receive room cleanup notice");
         }
         else {
-            require(joinResult.type == MessageType::ERROR_MESSAGE,
-                    "Old room remained joinable after simultaneous disconnect");
+            require(joinResult.type == MessageType::ERROR_MESSAGE &&
+                        !gotDisconnectNotice,
+                    "Stale room membership remained after simultaneous disconnect");
         }
 
         const auto replacementRoom = createRoom(observer, 40);
