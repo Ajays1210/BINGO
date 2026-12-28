@@ -284,15 +284,49 @@ void runReconnectGraceExpiryTest() {
         require(playerTwo.receiveMessage(3s).type == MessageType::CONNECTED,
                 "Second expiry-test player failed to connect");
 
-        Message create = makeConnectRequest("unused");
+        Message create;
         create.type = MessageType::CREATE_ROOM;
         create.requestId = 10;
         playerOne.sendMessage(create);
-        require(playerOne.receiveMessage(3s).type == MessageType::ROOM_CREATED,
+        const Message created = playerOne.receiveMessage(3s);
+        require(created.type == MessageType::ROOM_CREATED,
                 "Expiry-test room creation failed");
-        const Message roomCreated = playerOne.receiveMessage(3s);
-        (void)roomCreated;
-    } catch (...) {
+        const auto roomId = created.payload.at("room_id").get<std::uint64_t>();
+
+        Message join;
+        join.type = MessageType::JOIN_ROOM;
+        join.requestId = 20;
+        join.payload = {{"room_id", roomId}};
+        playerTwo.sendMessage(join);
+        require(playerTwo.receiveMessage(3s).type == MessageType::ROOM_JOINED,
+                "Expiry-test room joining failed");
+        require(playerTwo.receiveMessage(3s).type == MessageType::PLAYER_JOINED,
+                "Joining player did not receive its room notification");
+
+        playerOne.close();
+        require(
+            playerTwo.receiveMessage(3s).type == MessageType::PLAYER_CONNECTION_LOST,
+            "Opponent was not notified of the temporary disconnect"
+        );
+        const Message expired = playerTwo.receiveMessage(3s);
+        require(
+            expired.type == MessageType::PLAYER_DISCONNECTED,
+            "Expired session did not close the abandoned room"
+        );
+
+        Message createAgain;
+        createAgain.type = MessageType::CREATE_ROOM;
+        createAgain.requestId = 30;
+        playerTwo.sendMessage(createAgain);
+        require(
+            playerTwo.receiveMessage(3s).type == MessageType::ROOM_CREATED,
+            "Remaining player could not create a room after session expiry"
+        );
+
+        stopServer(server, finished, serverThread, serverException);
+        playerTwo.close();
+    }
+    catch (...) {
         server.stop();
         if (serverThread.joinable()) serverThread.join();
         throw;
@@ -313,6 +347,9 @@ int main() {
 
         runConnectionCapacityTest();
         std::cout << "[PASS] Connection capacity and slot recovery\n";
+
+        runReconnectGraceExpiryTest();
+        std::cout << "[PASS] Reconnect grace expiry and abandoned room cleanup\n";
 
         std::cout << "\nAll server reliability tests passed.\n";
         return 0;
