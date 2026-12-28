@@ -3,6 +3,7 @@
 #include "ClientInput.h"
 #include "ClientRequests.h"
 #include "bingo/network/Discovery.h"
+#include "bingo/protocol/Payloads.h"
 #include "bingo/network/Port.h"
 #include "bingo/platform/TerminalInput.h"
 
@@ -197,9 +198,8 @@ ConnectionStartResult ClientConnection::start(
 
     connectMessage.type = bingo::protocol::MessageType::CONNECT;
     connectMessage.requestId = 1;
-    connectMessage.payload = {
-        {"player_name", playerName}
-    };
+    connectMessage.payload =
+        bingo::protocol::ConnectRequest{playerName}.toJson();
 
     sendAsyncAndWait(tcpConnection, connectMessage);
 
@@ -218,9 +218,16 @@ ConnectionStartResult ClientConnection::start(
         );
     }
 
-    const std::uint64_t playerId =
-        connectResponse.payload.at("player_id")
-            .get<std::uint64_t>();
+    const auto connected =
+        bingo::protocol::ConnectedResponse::fromJson(
+            connectResponse.payload
+        );
+
+    if (!connected) {
+        throw std::runtime_error("Invalid CONNECTED response payload");
+    }
+
+    const std::uint64_t playerId = connected->playerId;
 
     std::cout << "\nSuccessfully connected to BINGO Server!\n";
     std::cout << "Player ID: " << playerId << '\n';
