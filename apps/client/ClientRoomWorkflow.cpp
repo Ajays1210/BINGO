@@ -176,9 +176,8 @@ RoomWorkflowResult runRoomWorkflow(ClientSession& session) {
                 request.type =
                     bingo::protocol::MessageType::JOIN_ROOM;
 
-                request.payload = {
-                    {"room_id", roomId}
-                };
+                request.payload =
+                    bingo::protocol::JoinRoomRequest{roomId}.toJson();
             }
             else if (inRoom && choice == 1) {
                 request.type =
@@ -241,10 +240,6 @@ RoomWorkflowResult runRoomWorkflow(ClientSession& session) {
                     std::lock_guard<std::mutex> lock(messageQueue.mutex);
                     messageQueue.setPhase(ClientPhase::InRoom);
                 }
-
-                currentRoomId =
-                    response.payload.at("room_id")
-                        .get<std::uint64_t>();
 
                 std::cout << "\nRoom created successfully!\n";
             }
