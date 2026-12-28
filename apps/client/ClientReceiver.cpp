@@ -1,4 +1,5 @@
 #include "ClientReceiver.h"
+#include "bingo/protocol/Payloads.h"
 #include "TerminalRendering.h"
 #include "bingo/platform/TerminalInput.h"
 
@@ -105,10 +106,19 @@ private:
                 if (message.type ==
     bingo::protocol::MessageType::PLAYER_JOINED) {
 
-                    const std::string playerName =
-                        message.payload.at("player_name").get<std::string>();
-                    const bool isSelf =
-                        message.payload.value("is_self", false);
+                    const auto notification =
+                        bingo::protocol::PlayerJoinedNotification::fromJson(
+                            message.payload
+                        );
+
+                    if (!notification) {
+                        throw std::runtime_error(
+                            "Invalid PLAYER_JOINED payload"
+                        );
+                    }
+
+                    const std::string& playerName = notification->playerName;
+                    const bool isSelf = notification->isSelf;
 
                     {
                         std::lock_guard<std::mutex> lock(messageQueue.mutex);
@@ -128,8 +138,18 @@ private:
                 else if (message.type ==
                     bingo::protocol::MessageType::PLAYER_READY) {
 
-                    const std::string playerName =
-                        message.payload.at("player_name").get<std::string>();
+                    const auto notification =
+                        bingo::protocol::PlayerReadyNotification::fromJson(
+                            message.payload
+                        );
+
+                    if (!notification) {
+                        throw std::runtime_error(
+                            "Invalid PLAYER_READY payload"
+                        );
+                    }
+
+                    const std::string& playerName = notification->playerName;
 
                     {
                         std::lock_guard<std::mutex> lock(messageQueue.mutex);
