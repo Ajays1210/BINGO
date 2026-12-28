@@ -8,6 +8,9 @@
 
 #include <chrono>
 #include <exception>
+#include <functional>
+#include <future>
+#include <memory>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -164,28 +167,68 @@ void testDiscovery() {
             "discovery must return the server's address and port");
 }
 
-#ifndef _WIN32
 void testSendTimeout(boost::asio::io_context& io) {
     using boost::asio::ip::tcp;
+
     tcp::acceptor acceptor(io, tcp::endpoint(tcp::v4(), 0));
-    TcpConnection sender(io);
-    sender.connect("127.0.0.1", acceptor.local_endpoint().port());
+    auto sender = std::make_shared<bingo::network::TcpConnection>(io);
+
+    std::promise<boost::system::error_code> connectPromise;
+    auto connectFuture = connectPromise.get_future();
+    sender->asyncConnect(
+        "127.0.0.1",
+        acceptor.local_endpoint().port(),
+        [&connectPromise](const boost::system::error_code& error) {
+            connectPromise.set_value(error);
+        }
+    );
+
     const tcp::socket silentPeer = acceptor.accept();
+    require(
+        connectFuture.wait_for(std::chrono::seconds(3)) ==
+            std::future_status::ready &&
+            !connectFuture.get(),
+        "async client failed to connect to the silent peer"
+    );
 
     Message message;
     message.payload = {{"data", std::string(8000, 'x')}};
 
-    try {
-        while (true) {
-            sender.sendMessage(message);
-        }
-    }
-    catch (const boost::system::system_error& error) {
-        require(error.code() == boost::asio::error::timed_out,
-                "a peer that never reads must time out the send");
-    }
+    std::promise<boost::system::error_code> sendPromise;
+    auto sendFuture = sendPromise.get_future();
+    auto sendNext = std::make_shared<std::function<void()>>();
+
+    *sendNext = [sender, message, sendNext, &sendPromise]() {
+        sender->asyncSendMessage(
+            message,
+            [sendNext, &sendPromise](
+                const boost::system::error_code& error
+            ) {
+                if (error) {
+                    sendPromise.set_value(error);
+                    *sendNext = {};
+                    return;
+                }
+
+                (*sendNext)();
+            }
+        );
+    };
+
+    (*sendNext)();
+
+    require(
+        sendFuture.wait_for(std::chrono::seconds(10)) ==
+            std::future_status::ready,
+        "a peer that never reads did not time out the asynchronous send"
+    );
+
+    require(
+        sendFuture.get() == boost::asio::error::timed_out,
+        "a peer that never reads must report timed_out"
+    );
 }
-#endif
+
 
 }
 
@@ -200,9 +243,7 @@ int main() {
         testTimers(io);
         testWaitingHostStays(io);
         testDiscovery();
-#ifndef _WIN32
         testSendTimeout(io);
-#endif
         std::cout << "Room exit and send timeout tests passed.\n";
     }
     catch (const std::exception& exception) {
