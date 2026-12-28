@@ -321,12 +321,13 @@ Lobby::HandleResult Lobby::handle(
         if (otherPlayerId != 0) {
             bingo::protocol::Message notice;
             notice.type = bingo::protocol::MessageType::PLAYER_DISCONNECTED;
-            notice.payload = {
-                {"room_id", roomId},
-                {"player_id", playerId},
-                {"player_name", playerName},
-                {"message", playerName + " left the room"}
-            };
+            notice.payload =
+                bingo::protocol::PlayerDisconnectedNotification{
+                    playerName + " left the room"
+                }.toJson();
+            notice.payload["room_id"] = roomId;
+            notice.payload["player_id"] = playerId;
+            notice.payload["player_name"] = playerName;
             result.outgoingMessages.push_back({
                 otherPlayerId, std::move(notice)
             });
@@ -462,13 +463,14 @@ Lobby::HandleResult Lobby::handle(
         bingo::protocol::Message response;
         response.type = bingo::protocol::MessageType::REMATCH;
         response.requestId = request.requestId;
-        response.payload = {
-            {"status", started ? "started" : "waiting"},
-            {"message", started
-                ? "Rematch started"
-                : "Waiting for the other player..."},
-            {"room_id", state->getRoomId()}
-        };
+        response.payload =
+            bingo::protocol::RematchNotification{
+                started ? "started" : "waiting"
+            }.toJson();
+        response.payload["message"] = started
+            ? "Rematch started"
+            : "Waiting for the other player...";
+        response.payload["room_id"] = state->getRoomId();
         result.outgoingMessages.push_back({
             playerId, std::move(response)
         });
@@ -491,12 +493,11 @@ Lobby::HandleResult Lobby::handle(
 
                 bingo::protocol::Message notice;
                 notice.type = bingo::protocol::MessageType::REMATCH;
-                notice.payload = {
-                    {"status", "waiting"},
-                    {"player_id", playerId},
-                    {"player_name", playerName},
-                    {"room_id", state->getRoomId()}
-                };
+                notice.payload =
+                    bingo::protocol::RematchNotification{"waiting"}.toJson();
+                notice.payload["player_id"] = playerId;
+                notice.payload["player_name"] = playerName;
+                notice.payload["room_id"] = state->getRoomId();
                 result.outgoingMessages.push_back({
                     player.playerId, std::move(notice)
                 });
