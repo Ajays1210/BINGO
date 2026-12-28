@@ -137,6 +137,25 @@ private:
     }
 
                 else if (message.type ==
+                         bingo::protocol::MessageType::ROOM_JOINED &&
+                         message.requestId == 0) {
+                    const auto summary =
+                        bingo::protocol::RoomSummaryResponse::fromJson(
+                            message.payload
+                        );
+                    if (!summary) {
+                        throw std::runtime_error("Invalid restored ROOM_JOINED payload");
+                    }
+                    {
+                        std::lock_guard<std::mutex> lock(messageQueue.mutex);
+                        messageQueue.currentRoomId = summary->roomId;
+                        messageQueue.resumedRoom = true;
+                        messageQueue.setPhase(ClientPhase::InRoom);
+                    }
+                    messageQueue.condition.notify_all();
+                }
+
+                else if (message.type ==
                     bingo::protocol::MessageType::PLAYER_READY) {
 
                     const auto notification =
@@ -176,6 +195,12 @@ private:
 
                     const std::uint64_t currentPlayerId =
                         gameStart->currentPlayerId;
+                    {
+                        std::lock_guard<std::mutex> lock(messageQueue.mutex);
+                        if (gameStart->roomId) {
+                            messageQueue.currentRoomId = *gameStart->roomId;
+                        }
+                    }
 
                     {
                         std::lock_guard<std::mutex> outputLock(
