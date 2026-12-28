@@ -60,6 +60,8 @@ int main() {
     expect(lobby.requestRematch(1) == Lobby::RematchStatus::UNAVAILABLE,
            "No rematch during a game");
 
+    const auto firstStarter = lobby.find(1001)->game->getCurrentPlayerId();
+
     bingo::protocol::Message invalidMove;
     invalidMove.type = bingo::protocol::MessageType::MAKE_MOVE;
     invalidMove.requestId = 70;
@@ -87,7 +89,7 @@ int main() {
                moveResult.turnClockRunning,
            "Lobby::handle returns ordered move and game-state messages");
 
-    const auto firstStarter = lobby.find(1001)->game->getCurrentPlayerId();
+
     finishCurrentGame(lobby, 1001);
 
     expect(lobby.find(1001)->game->isGameOver(),
