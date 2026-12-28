@@ -194,6 +194,9 @@ void TcpServer::handleConnect(
         } while (resumeTokens.count(resumeToken) != 0);
         clientSessions[playerId] = session;
         playerContexts[playerId] = context;
+        resumeTokens.emplace(resumeToken, DisconnectedPlayer{
+            playerId, std::chrono::steady_clock::time_point::max()
+        });
         connectedPlayers = clientSessions.size();
     }
 
