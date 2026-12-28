@@ -11,8 +11,7 @@ namespace bingo::server {
 
 TcpServer::TcpServer(
     boost::asio::io_context& context,
-    std::uint16_t port,
-    ShutdownHook shutdownAction
+    std::uint16_t port
 )
     : ioContext(context),
       acceptor(
@@ -152,10 +151,6 @@ void TcpServer::scheduleMaintenance() {
 void TcpServer::stop() {
     if (stopping.exchange(true)) {
         return;
-    }
-
-    if (shutdownHook) {
-        shutdownHook();
     }
 
     boost::asio::post(ioContext, [this]() {
