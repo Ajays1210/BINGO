@@ -186,68 +186,79 @@ void testSendTimeout(boost::asio::io_context&) {
     );
 
     std::thread clientThread([&clientIo] { clientIo.run(); });
-    const tcp::socket silentPeer = acceptor.accept();
 
-    require(
-        connectFuture.wait_for(std::chrono::seconds(3)) ==
-            std::future_status::ready &&
-            !connectFuture.get(),
-        "async client failed to connect to the silent peer"
-    );
+    try {
+        const tcp::socket silentPeer = acceptor.accept();
 
-    Message message;
-    message.payload = {{"data", std::string(8000, 'x')}};
+        require(
+            connectFuture.wait_for(std::chrono::seconds(3)) ==
+                std::future_status::ready &&
+                !connectFuture.get(),
+            "async client failed to connect to the silent peer"
+        );
 
-    std::promise<boost::system::error_code> sendPromise;
-    auto sendFuture = sendPromise.get_future();
-    auto sendNext = std::make_shared<std::function<void()>>();
+        Message message;
+        message.payload = {{"data", std::string(8000, 'x')}};
 
-    *sendNext = [sender, message, sendNext, &sendPromise]() {
-        sender->asyncSendMessage(
-            message,
-            [sendNext, &sendPromise](
-                const boost::system::error_code& error
-            ) {
-                if (error) {
-                    sendPromise.set_value(error);
-                    *sendNext = {};
-                    return;
+        std::promise<boost::system::error_code> sendPromise;
+        auto sendFuture = sendPromise.get_future();
+        auto sendNext = std::make_shared<std::function<void()>>();
+
+        *sendNext = [sender, message, sendNext, &sendPromise]() {
+            sender->asyncSendMessage(
+                message,
+                [sendNext, &sendPromise](
+                    const boost::system::error_code& error
+                ) {
+                    if (error) {
+                        sendPromise.set_value(error);
+                        *sendNext = {};
+                        return;
+                    }
+
+                    (*sendNext)();
                 }
+            );
+        };
 
-                (*sendNext)();
+        (*sendNext)();
+
+        require(
+            sendFuture.wait_for(std::chrono::seconds(10)) ==
+                std::future_status::ready,
+            "a peer that never reads did not time out the asynchronous send"
+        );
+
+        require(
+            sendFuture.get() == boost::asio::error::timed_out,
+            "a peer that never reads must report timed_out"
+        );
+
+        std::promise<boost::system::error_code> closePromise;
+        auto closeFuture = closePromise.get_future();
+        sender->asyncClose(
+            [&closePromise](const boost::system::error_code& error) {
+                closePromise.set_value(error);
             }
         );
-    };
+        require(
+            closeFuture.wait_for(std::chrono::seconds(3)) ==
+                std::future_status::ready &&
+                !closeFuture.get(),
+            "timed-out asynchronous connection did not close"
+        );
 
-    (*sendNext)();
-
-    require(
-        sendFuture.wait_for(std::chrono::seconds(10)) ==
-            std::future_status::ready,
-        "a peer that never reads did not time out the asynchronous send"
-    );
-
-    require(
-        sendFuture.get() == boost::asio::error::timed_out,
-        "a peer that never reads must report timed_out"
-    );
-
-    std::promise<boost::system::error_code> closePromise;
-    auto closeFuture = closePromise.get_future();
-    sender->asyncClose(
-        [&closePromise](const boost::system::error_code& error) {
-            closePromise.set_value(error);
+        work.reset();
+        clientThread.join();
+    }
+    catch (...) {
+        work.reset();
+        clientIo.stop();
+        if (clientThread.joinable()) {
+            clientThread.join();
         }
-    );
-    require(
-        closeFuture.wait_for(std::chrono::seconds(3)) ==
-            std::future_status::ready &&
-            !closeFuture.get(),
-        "timed-out asynchronous connection did not close"
-    );
-
-    work.reset();
-    clientThread.join();
+        throw;
+    }
 }
 
 
