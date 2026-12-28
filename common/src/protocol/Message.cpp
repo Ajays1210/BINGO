@@ -1,4 +1,3 @@
-
 #include "bingo/protocol/Message.h"
 
 #include <stdexcept>

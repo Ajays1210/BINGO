@@ -1,4 +1,3 @@
-
 #include "bingo/server/Game.h"
 
 #include <algorithm>

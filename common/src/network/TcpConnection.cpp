@@ -1,4 +1,3 @@
-
 #include "bingo/network/TcpConnection.h"
 #include "bingo/protocol/Frame.h"
 

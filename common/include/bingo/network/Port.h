@@ -1,4 +1,3 @@
-
 #ifndef BINGO_PORT_H
 #define BINGO_PORT_H
 

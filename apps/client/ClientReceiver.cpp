@@ -1,4 +1,3 @@
-
 #include "ClientReceiver.h"
 #include "TerminalRendering.h"
 #include "bingo/platform/TerminalInput.h"

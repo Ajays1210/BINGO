@@ -1,4 +1,3 @@
-
 #include "bingo/server/TcpServer.h"
 
 #include "bingo/protocol/Message.h"
@@ -40,7 +39,7 @@ void TcpServer::handleCreateRoom(
 
             if (success) {
                 playerRooms[playerId] = createdRoomId;
-                roomSync[createdRoomId] = std::make_shared<RoomSync>();
+                roomStates[createdRoomId] = std::make_shared<RoomState>();
             }
         }
     }

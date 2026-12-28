@@ -1,4 +1,3 @@
-
 #include "ClientShutdown.h"
 
 #include <chrono>

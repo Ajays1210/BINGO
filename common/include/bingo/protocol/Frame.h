@@ -1,4 +1,3 @@
-
 #ifndef BINGO_FRAME_H
 #define BINGO_FRAME_H
 
