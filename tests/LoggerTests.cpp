@@ -19,9 +19,11 @@ void expect(bool condition, const char* message) {
 } // namespace
 
 int main() {
+    auto* previousBuffer = std::clog.rdbuf();
+
     try {
         std::ostringstream captured;
-        auto* previousBuffer = std::clog.rdbuf(captured.rdbuf());
+        std::clog.rdbuf(captured.rdbuf());
 
         constexpr int threadCount = 4;
         constexpr int messagesPerThread = 25;
@@ -70,7 +72,7 @@ int main() {
         return EXIT_SUCCESS;
     }
     catch (const std::exception& exception) {
-        std::clog.rdbuf(std::clog.rdbuf());
+        std::clog.rdbuf(previousBuffer);
         std::cerr << "Logger test failed: " << exception.what() << '\n';
         return EXIT_FAILURE;
     }
