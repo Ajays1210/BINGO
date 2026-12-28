@@ -8,6 +8,7 @@
 #include <chrono>
 #include <new>
 #include <stdexcept>
+#include <thread>
 #include <utility>
 
 #ifdef _WIN32
