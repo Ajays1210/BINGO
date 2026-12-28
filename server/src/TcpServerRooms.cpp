@@ -177,4 +177,52 @@ void TcpServer::closeIdleClients() {
     }
 }
 
+
+void TcpServer::expireDisconnectedPlayers() {
+    std::vector<std::uint64_t> expired;
+    const auto now = Clock::now();
+
+    {
+        std::lock_guard<std::mutex> lock(playersMutex);
+        for (auto it = resumeTokens.begin(); it != resumeTokens.end();) {
+            if (it->second.expiresAt <= now) {
+                expired.push_back(it->second.playerId);
+                it = resumeTokens.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+
+    for (const auto playerId : expired) {
+        std::string playerName;
+        {
+            std::lock_guard<std::mutex> lock(playersMutex);
+            const auto player = players.find(playerId);
+            if (player == players.end() || clientSessions.count(playerId) != 0) {
+                continue;
+            }
+            playerName = player->second;
+        }
+
+        releaseRoom(
+            playerId,
+            playerName,
+            "did not reconnect before the session expired"
+        );
+
+        {
+            std::lock_guard<std::mutex> lock(playersMutex);
+            if (clientSessions.count(playerId) == 0) {
+                players.erase(playerId);
+                playerContexts.erase(playerId);
+            }
+        }
+
+        bingo::logging::Logger::info(
+            "Expired disconnected player session: ", playerId
+        );
+    }
+}
+
 } // namespace bingo::server
