@@ -1,6 +1,6 @@
 #include "TestReceive.h"
 #include "bingo/network/Discovery.h"
-#include "bingo/network/TcpConnection.h"
+#include "TestTcpConnection.h"
 #include "bingo/protocol/Message.h"
 #include "bingo/server/TcpServer.h"
 
@@ -13,7 +13,7 @@
 #include <string>
 #include <thread>
 
-using bingo::network::TcpConnection;
+using ::TestTcpConnection;
 using bingo::protocol::Message;
 using bingo::protocol::MessageType;
 
