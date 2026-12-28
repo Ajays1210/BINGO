@@ -203,6 +203,7 @@ void TcpServer::handleConnect(
     context->playerId = playerId;
     context->playerName = playerName;
     context->resumeToken = resumeToken;
+    context->resumedSession = resumed;
     context->authenticated = true;
 
     context->handshakeTimer.cancel();
@@ -241,7 +242,7 @@ void TcpServer::handleConnect(
                 "CONNECTED response sent to player ", context->playerId
             );
 
-            if (context->resumeToken.size() > 0) {
+            if (context->resumedSession) {
                 restoreResumedSession(context->playerId);
             }
             readClientMessage(context);
@@ -277,8 +278,13 @@ void TcpServer::restoreResumedSession(std::uint64_t playerId) {
     const LockedRoom room = lockRoomOf(playerId);
     if (room.id == 0) return;
 
-    const auto playerIt = players.find(playerId);
-    if (playerIt == players.end()) return;
+    std::string playerName;
+    {
+        std::lock_guard<std::mutex> lock(playersMutex);
+        const auto playerIt = players.find(playerId);
+        if (playerIt == players.end()) return;
+        playerName = playerIt->second;
+    }
 
     if (!room.state->game) {
         bingo::protocol::Message joined;
@@ -347,7 +353,7 @@ void TcpServer::restoreResumedSession(std::uint64_t playerId) {
         bingo::protocol::Message notice;
         notice.type = bingo::protocol::MessageType::PLAYER_JOINED;
         notice.payload = bingo::protocol::PlayerJoinedNotification{
-            playerIt->second, false, room.id, playerId
+            playerName, false, room.id, playerId
         }.toJson();
         sendToPlayer(other.playerId, notice);
         break;
