@@ -80,6 +80,39 @@ int main() {
         }
         expect(rejected, "Zero maintenance interval was accepted");
 
+        config.maintenanceInterval = std::chrono::milliseconds(100);
+        config.turnTimeout = std::chrono::milliseconds::zero();
+        rejected = false;
+        try {
+            config.validate();
+        }
+        catch (const std::invalid_argument&) {
+            rejected = true;
+        }
+        expect(rejected, "Zero turn timeout was accepted");
+
+        config.turnTimeout = std::chrono::seconds(60);
+        config.idleTimeout = std::chrono::milliseconds::zero();
+        rejected = false;
+        try {
+            config.validate();
+        }
+        catch (const std::invalid_argument&) {
+            rejected = true;
+        }
+        expect(rejected, "Zero idle timeout was accepted");
+
+        config.idleTimeout = std::chrono::minutes(10);
+        config.waitingTimeout = std::chrono::milliseconds::zero();
+        rejected = false;
+        try {
+            config.validate();
+        }
+        catch (const std::invalid_argument&) {
+            rejected = true;
+        }
+        expect(rejected, "Zero waiting timeout was accepted");
+
         std::cout << "[PASS] Server configuration defaults and validation\n";
         return EXIT_SUCCESS;
     }
