@@ -5,6 +5,7 @@
 #include <boost/asio.hpp>
 
 #include <chrono>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -17,6 +18,23 @@ public:
 private:
     boost::asio::io_context& ioContext;
     std::shared_ptr<bingo::network::TcpConnection> connection;
+
+    struct PendingReceive {
+        bool completed = false;
+        boost::system::error_code error;
+        std::optional<Message> message;
+    };
+
+    std::shared_ptr<PendingReceive> pendingReceive;
+
+    void pumpUntil(const std::function<bool()>& completed) {
+        while (!completed()) {
+            ioContext.run_for(std::chrono::milliseconds(10));
+            if (ioContext.stopped()) {
+                ioContext.restart();
+            }
+        }
+    }
 
     void restartContext() {
         if (ioContext.stopped()) {
@@ -54,7 +72,7 @@ public:
                 completed = true;
             }
         );
-        ioContext.run();
+        pumpUntil([&] { return completed; });
 
         if (!completed) {
             throw std::runtime_error("Asynchronous test connect did not complete");
@@ -92,53 +110,62 @@ public:
     ) {
         restartContext();
 
-        std::optional<Message> result;
-        boost::system::error_code receiveError;
-        bool completed = false;
-        bool timedOut = false;
+        if (!pendingReceive) {
+            pendingReceive = std::make_shared<PendingReceive>();
+            const auto pending = pendingReceive;
 
+            connection->asyncReceiveMessage(
+                [pending](const boost::system::error_code& error,
+                          Message message) {
+                    pending->error = error;
+                    if (!error) {
+                        pending->message = std::move(message);
+                    }
+                    pending->completed = true;
+                }
+            );
+        }
+
+        const auto pending = pendingReceive;
+        bool timedOut = false;
         boost::asio::steady_timer timer(ioContext);
+
         if (timeout != std::chrono::milliseconds::max()) {
             timer.expires_after(timeout);
             timer.async_wait([&](const boost::system::error_code& error) {
-                if (!error && !completed) {
-                    completed = true;
+                if (!error && !pending->completed) {
                     timedOut = true;
-                    connection->asyncClose();
                 }
             });
+
+            ioContext.run_for(timeout);
+        } else {
+            pumpUntil([&] { return pending->completed; });
         }
 
-        connection->asyncReceiveMessage(
-            [&](const boost::system::error_code& error, Message message) {
-                if (completed) {
-                    return;
-                }
+        if (pending->completed) {
+            boost::system::error_code ignored;
+            timer.cancel(ignored);
+            pendingReceive.reset();
 
-                completed = true;
-                receiveError = error;
-                if (!error) {
-                    result = std::move(message);
-                }
-                boost::system::error_code ignored;
-                timer.cancel(ignored);
+            if (pending->error) {
+                throw boost::system::system_error(pending->error);
             }
-        );
-
-        ioContext.run();
+            if (!pending->message) {
+                throw std::runtime_error(
+                    "Asynchronous test receive returned no message"
+                );
+            }
+            return std::move(*pending->message);
+        }
 
         if (timedOut) {
             throw boost::system::system_error(
                 boost::asio::error::timed_out
             );
         }
-        if (receiveError) {
-            throw boost::system::system_error(receiveError);
-        }
-        if (!result) {
-            throw std::runtime_error("Asynchronous test receive did not complete");
-        }
-        return std::move(*result);
+
+        throw std::runtime_error("Asynchronous test receive did not complete");
     }
 
     bool isOpen() const {
