@@ -161,6 +161,7 @@ void TcpServer::scheduleMaintenance() {
             try {
                 skipExpiredTurns();
                 closeIdleClients();
+                expireDisconnectedPlayers();
             }
             catch (const std::exception& exception) {
                 bingo::logging::Logger::error(
