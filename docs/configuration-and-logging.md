@@ -69,6 +69,8 @@ synchronization.
 
 ## Reconnecting to a previous session
 
+The reconnect handshake and its new notification messages use protocol version 2. Both clients and the server must be updated together; version 1 peers are rejected rather than being allowed to misinterpret the new message types.
+
 The server issues an opaque resume token during the CONNECTED handshake. The client stores the token in its per-user configuration directory and reuses it when launched again with the same player name, server address, and port. On a successful resume, the server rotates the token, restores the original player ID and room/game state, and restarts the turn clock. The game is paused while a room member is disconnected; moves and turn-timeout skips are withheld until the player returns. If the token expires, the old room is cleaned up and the client can connect as a fresh player.
 
-On Linux the token file is stored at `~/.config/bingo/session.txt`; on Windows it is stored under `%APPDATA%\\BINGO\\session.txt`. The client restricts file permissions to the current user where the platform supports it. Treat this file as a credential: anyone who obtains the token may attempt to resume that player session. Tokens are never written to server logs.
+On Linux the token file is stored at `~/.config/bingo/session.txt`; on Windows it is stored under `%APPDATA%\\BINGO\\session.txt`. The client restricts file permissions to the current user where the platform supports it. Treat this file as a credential: anyone who obtains the token may attempt to resume that player session. Tokens are never written to server logs. The current TCP transport is not encrypted, so use this bearer-token feature only on trusted networks until transport encryption is added.
