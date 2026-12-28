@@ -1,6 +1,7 @@
 #include "bingo/server/TcpServer.h"
 
 #include "bingo/protocol/Message.h"
+#include "bingo/protocol/Payloads.h"
 #include "bingo/server/Game.h"
 
 #include <nlohmann/json.hpp>
@@ -18,30 +19,6 @@
 namespace bingo::server {
 
 namespace {
-
-std::optional<int> readNumber(const nlohmann::json& payload) {
-    if (!payload.contains("number") ||
-        !payload["number"].is_number_integer()) {
-        return std::nullopt;
-    }
-
-    const auto& value = payload["number"];
-
-    if (value.is_number_unsigned() &&
-        value.get<std::uint64_t>() > static_cast<std::uint64_t>(
-            std::numeric_limits<int>::max())) {
-        return std::nullopt;
-    }
-
-    const auto number = value.get<std::int64_t>();
-
-    if (number < std::numeric_limits<int>::min() ||
-        number > std::numeric_limits<int>::max()) {
-        return std::nullopt;
-    }
-
-    return static_cast<int>(number);
-}
 
 const char* rejectionText(Game::MoveStatus status) {
     switch (status) {
@@ -88,20 +65,22 @@ void TcpServer::handleMove(
     std::uint64_t playerId,
     const bingo::protocol::Message& request
 ) {
-    const auto number = readNumber(request.payload);
+    const auto moveRequest =
+        bingo::protocol::MakeMoveRequest::fromJson(request.payload);
 
-    if (!number) {
+    if (!moveRequest) {
         sendError(playerId, request.requestId,
                   "Invalid number. Enter an integer.");
         return;
     }
 
+    const int number = moveRequest->number;
     const LockedRoom room = lockRoomOf(playerId);
     std::optional<Game::MoveResult> move;
 
     if (room.id != 0) {
         std::lock_guard<std::mutex> lock(roomMembershipMutex);
-        move = lobby.makeMove(playerId, *number);
+        move = lobby.makeMove(playerId, number);
     }
 
     if (!move) {
@@ -115,7 +94,7 @@ void TcpServer::handleMove(
         return;
     }
 
-    publishMove(room, playerId, *number, request.requestId,
+    publishMove(room, playerId, number, request.requestId,
                 move->nextPlayerId);
     restartTurnClock(room, !move->gameOver);
 }
