@@ -1,6 +1,7 @@
 #include "bingo/server/TcpServer.h"
 
 #include "bingo/network/TcpConnection.h"
+#include "bingo/logging/Logger.h"
 #include "bingo/protocol/Message.h"
 #include "bingo/protocol/Payloads.h"
 #include "bingo/server/Room.h"
@@ -8,9 +9,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
-#include <iostream>
 #include <memory>
-#include <mutex>
 #include <string>
 
 namespace bingo::server {
@@ -61,16 +60,16 @@ bool TcpServer::releaseRoom(
             }.toJson();
 
         if (!sendToPlayer(remainingPlayerId, notice) && !stopping.load()) {
-            std::cerr << "Could not notify Player " << remainingPlayerId
-                      << " that the room closed.\n";
+            bingo::logging::Logger::warning(
+                "Could not notify player ", remainingPlayerId,
+                " that room ", roomId, " closed."
+            );
         }
     }
 
-    {
-        std::lock_guard<std::mutex> lock(outputMutex);
-        std::cout << "Room " << roomId << " closed: Player " << playerId
-                  << " " << reason << ".\n";
-    }
+    bingo::logging::Logger::info(
+        "Room ", roomId, " closed: player ", playerId, " ", reason, "."
+    );
 
     return true;
 }
@@ -96,13 +95,10 @@ void TcpServer::cleanupClient(
             remainingPlayers = players.size();
         }
 
-        {
-            std::lock_guard<std::mutex> lock(outputMutex);
-            std::cout << "Player " << playerId
-                      << " removed from player registry.\n";
-            std::cout << "Remaining connected players: "
-                      << remainingPlayers << '\n';
-        }
+        bingo::logging::Logger::info(
+            "Player ", playerId,
+            " removed from registry; connected_players=", remainingPlayers
+        );
     }
 
     clientContexts.erase(client);
