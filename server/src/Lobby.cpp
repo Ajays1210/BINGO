@@ -45,25 +45,27 @@ bingo::protocol::Message makeGameStartMessage(
         throw std::runtime_error("Failed to retrieve player board");
     }
 
-    nlohmann::json players = nlohmann::json::array();
-
+    std::vector<bingo::protocol::PlayerIdentity> players;
     for (const auto& player : room.getPlayers()) {
-        players.push_back({
-            {"player_id", player.playerId},
-            {"player_name", player.playerName}
-        });
+        players.push_back({player.playerId, player.playerName});
+    }
+
+    std::vector<std::vector<int>> boardRows;
+    boardRows.reserve(Game::BOARD_SIZE);
+    for (const auto& row : *board) {
+        boardRows.emplace_back(row.begin(), row.end());
     }
 
     bingo::protocol::Message message;
     message.type = bingo::protocol::MessageType::GAME_START;
-    message.payload = {
-        {"room_id", room.getRoomId()},
-        {"player_id", recipient.playerId},
-        {"players", std::move(players)},
-        {"board", *board},
-        {"current_player_id", game.getCurrentPlayerId()},
-        {"turn_seconds", turnSeconds}
-    };
+    message.payload = bingo::protocol::GameStartNotification{
+        recipient.playerId,
+        game.getCurrentPlayerId(),
+        std::move(players),
+        std::move(boardRows),
+        static_cast<int>(turnSeconds)
+    }.toJson();
+    message.payload["room_id"] = room.getRoomId();
 
     return message;
 }
@@ -401,19 +403,26 @@ Lobby::HandleResult Lobby::handle(
         for (const auto& player : game.getPlayers()) {
             bingo::protocol::Message gameState;
             gameState.type = bingo::protocol::MessageType::GAME_STATE;
-            gameState.payload = {
-                {"room_id", state->getRoomId()},
-                {"player_id", player.playerId},
-                {"caller_player_id", playerId},
-                {"called_number", moveRequest->number},
-                {"number_history", game.getNumberHistory()},
-                {"board", player.board},
-                {"completed_lines", game.getCompletedLines(player.playerId)},
-                {"next_player_id", move.nextPlayerId},
-                {"game_over", gameOver},
-                {"tie", game.isTie()},
-                {"winner_id", winnerOf(game)}
-            };
+            std::vector<std::vector<int>> boardRows;
+            boardRows.reserve(Game::BOARD_SIZE);
+            for (const auto& row : player.board) {
+                boardRows.emplace_back(row.begin(), row.end());
+            }
+
+            gameState.payload =
+                bingo::protocol::GameStateNotification{
+                    playerId,
+                    moveRequest->number,
+                    move.nextPlayerId,
+                    game.getCompletedLines(player.playerId),
+                    gameOver,
+                    std::move(boardRows),
+                    game.getNumberHistory()
+                }.toJson();
+            gameState.payload["room_id"] = state->getRoomId();
+            gameState.payload["player_id"] = player.playerId;
+            gameState.payload["tie"] = game.isTie();
+            gameState.payload["winner_id"] = winnerOf(game);
             result.outgoingMessages.push_back({
                 player.playerId, std::move(gameState)
             });
@@ -422,12 +431,12 @@ Lobby::HandleResult Lobby::handle(
         if (gameOver) {
             bingo::protocol::Message gameOverMessage;
             gameOverMessage.type = bingo::protocol::MessageType::GAME_OVER;
-            gameOverMessage.payload = {
-                {"room_id", state->getRoomId()},
-                {"game_over", true},
-                {"tie", game.isTie()},
-                {"winner_id", winnerOf(game)}
-            };
+            gameOverMessage.payload =
+                bingo::protocol::GameOverNotification{
+                    game.isTie(), game.getWinnerId()
+                }.toJson();
+            gameOverMessage.payload["room_id"] = state->getRoomId();
+            gameOverMessage.payload["game_over"] = true;
 
             for (const auto& player : game.getPlayers()) {
                 result.outgoingMessages.push_back({
