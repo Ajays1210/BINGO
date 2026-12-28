@@ -1,6 +1,7 @@
 #include "bingo/server/TcpServer.h"
 
 #include "bingo/protocol/Message.h"
+#include "bingo/protocol/Payloads.h"
 
 #include <cstdint>
 #include <stdexcept>
@@ -42,7 +43,9 @@ void TcpServer::processClientRequest(
     }
     else {
         result.type = bingo::protocol::MessageType::ERROR_MESSAGE;
-        result.payload = {{"message", "Unsupported request"}};
+        result.payload = bingo::protocol::ErrorResponse{
+            "Unsupported request"
+        }.toJson();
     }
 
     if (!sendToPlayer(playerId, result)) {
