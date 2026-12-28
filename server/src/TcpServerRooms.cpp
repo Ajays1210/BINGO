@@ -82,7 +82,7 @@ void TcpServer::restartTurnClock(const LockedRoom& room, bool running) {
     room.state->turnDeadline.reset();
 
     if (running) {
-        room.state->turnDeadline = Clock::now() + turnTimeout;
+        room.state->turnDeadline = Clock::now() + config.turnTimeout;
     }
 }
 
@@ -124,7 +124,7 @@ void TcpServer::skipExpiredTurns() {
             }
 
             game->skipTurn();
-            room.state->turnDeadline = Clock::now() + turnTimeout;
+            room.state->turnDeadline = Clock::now() + config.turnTimeout;
 
             message.payload =
                 bingo::protocol::TurnSkippedNotification{
@@ -158,7 +158,7 @@ void TcpServer::closeIdleClients() {
 
         for (const auto& [playerId, session] : clientSessions) {
             const auto limit =
-                waiting.count(playerId) != 0 ? waitingTimeout : idleTimeout;
+                waiting.count(playerId) != 0 ? config.waitingTimeout : config.idleTimeout;
             const Clock::duration lastActive{session->lastActive.load()};
 
             if (now - lastActive > limit) {
