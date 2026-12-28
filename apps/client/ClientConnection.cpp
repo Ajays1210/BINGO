@@ -51,8 +51,7 @@ ConnectionStartResult ClientConnection::start(
                 {
                     std::lock_guard<std::mutex> lock(queue->mutex);
 
-                    queue->stopped = true;
-                    queue->inputAvailable = false;
+                    queue->stop();
                 }
 
                 queue->condition.notify_all();
@@ -74,7 +73,7 @@ ConnectionStartResult ClientConnection::start(
     const auto getStartupInputState = [&]() {
         std::lock_guard<std::mutex> lock(messages->mutex);
 
-        return messages->stopped
+        return messages->isStopped()
             ? bingo::platform::InputState::STOP
             : bingo::platform::InputState::ENABLED;
     };
@@ -144,7 +143,7 @@ ConnectionStartResult ClientConnection::start(
     {
         std::lock_guard<std::mutex> lock(messages->mutex);
 
-        if (messages->stopped) {
+        if (messages->isStopped()) {
             return {false, 130, 0};
         }
     }
@@ -176,7 +175,7 @@ ConnectionStartResult ClientConnection::start(
         {
             std::lock_guard<std::mutex> lock(messages->mutex);
 
-            if (messages->stopped) {
+            if (messages->isStopped()) {
                 return {false, 130, 0};
             }
         }
@@ -187,7 +186,7 @@ ConnectionStartResult ClientConnection::start(
     {
         std::lock_guard<std::mutex> lock(messages->mutex);
 
-        if (messages->stopped) {
+        if (messages->isStopped()) {
             return {false, 130, 0};
         }
     }
