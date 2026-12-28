@@ -85,5 +85,65 @@ int main() try {
         }
         p.close(); run.stop();
     }
+    // Both members may disconnect at nearly the same time. The room must
+    // be removed once, and a third client must never inherit stale membership.
+    {
+        RunningServer simultaneous;
+        boost::asio::io_context simultaneousIo;
+        TcpConnection first(simultaneousIo);
+        TcpConnection second(simultaneousIo);
+        TcpConnection observer(simultaneousIo);
+
+        first.connect("127.0.0.1", simultaneous.port());
+        second.connect("127.0.0.1", simultaneous.port());
+        observer.connect("127.0.0.1", simultaneous.port());
+
+        connectPlayer(first, "SimultaneousA", 1);
+        connectPlayer(second, "SimultaneousB", 2);
+        connectPlayer(observer, "Observer", 3);
+
+        const auto oldRoom = createRoom(first, 10);
+        joinRoom(second, oldRoom, 20);
+
+        std::barrier disconnectGate(3);
+        std::thread closeFirst([&] {
+            disconnectGate.arrive_and_wait();
+            first.close();
+        });
+        std::thread closeSecond([&] {
+            disconnectGate.arrive_and_wait();
+            second.close();
+        });
+
+        disconnectGate.arrive_and_wait();
+        closeFirst.join();
+        closeSecond.join();
+
+        auto joinOldRoom = request(MessageType::JOIN_ROOM, 30);
+        joinOldRoom.payload = {{"room_id", oldRoom}};
+        observer.sendMessage(joinOldRoom);
+
+        const auto joinResult =
+            receiveSkippingJoin(observer, std::chrono::seconds(3));
+        require(joinResult.requestId == 30,
+                "Simultaneous disconnect produced the wrong join response ID");
+
+        if (joinResult.type == MessageType::ROOM_JOINED) {
+            receive(observer, MessageType::PLAYER_DISCONNECTED,
+                    "cleanup after simultaneous disconnect");
+        }
+        else {
+            require(joinResult.type == MessageType::ERROR_MESSAGE,
+                    "Old room remained joinable after simultaneous disconnect");
+        }
+
+        const auto replacementRoom = createRoom(observer, 40);
+        require(replacementRoom != 0 && replacementRoom != oldRoom,
+                "Server did not recover after simultaneous disconnects");
+
+        observer.close();
+        simultaneous.stop();
+    }
+
     std::cout<<"Disconnect integration passed\n"; return 0;
 } catch(const std::exception& e) { std::cerr<<e.what()<<'\n'; return 1; }
