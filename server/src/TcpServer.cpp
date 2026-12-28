@@ -156,7 +156,7 @@ void TcpServer::stop() {
         boost::system::error_code ignored;
         acceptor.cancel(ignored);
         acceptor.close(ignored);
-        maintenanceTimer.cancel(ignored);
+        maintenanceTimer.cancel();
 
         std::vector<std::shared_ptr<bingo::network::TcpConnection>>
             connections;
