@@ -1,32 +1,80 @@
 #include "ClientInput.h"
+
 #include "bingo/platform/TerminalInput.h"
-#include <chrono>
+
 #include <algorithm>
+#include <chrono>
 #include <iostream>
 #include <mutex>
 #include <stdexcept>
+#include <utility>
 #include <vector>
+
+namespace {
+
+class TerminalInputActivity {
+private:
+    ClientMessageQueue& messageQueue;
+
+public:
+    explicit TerminalInputActivity(ClientMessageQueue& queue)
+        : messageQueue(queue) {
+        std::lock_guard<std::mutex> lock(messageQueue.mutex);
+        ++messageQueue.activeTerminalReaders;
+    }
+
+    ~TerminalInputActivity() {
+        {
+            std::lock_guard<std::mutex> lock(messageQueue.mutex);
+            if (messageQueue.activeTerminalReaders > 0) {
+                --messageQueue.activeTerminalReaders;
+            }
+        }
+
+        messageQueue.condition.notify_all();
+    }
+
+    TerminalInputActivity(const TerminalInputActivity&) = delete;
+    TerminalInputActivity& operator=(const TerminalInputActivity&) = delete;
+};
+
+bool canDisplayQueuedNotifications(const ClientMessageQueue& queue) {
+    return queue.activeTerminalReaders == 0 &&
+           !queue.terminalNotifications.empty();
+}
+
+} // namespace
 
 std::vector<std::string> takeTerminalNotifications(
     ClientMessageQueue& messageQueue
 ) {
     std::vector<std::string> notifications;
+
     {
         std::lock_guard<std::mutex> lock(messageQueue.mutex);
-        notifications.assign(messageQueue.terminalNotifications.begin(),
-                              messageQueue.terminalNotifications.end());
+        notifications.assign(
+            messageQueue.terminalNotifications.begin(),
+            messageQueue.terminalNotifications.end());
         messageQueue.terminalNotifications.clear();
     }
+
     return notifications;
 }
 
-void displayTerminalNotifications(const std::vector<std::string>& notifications) {
-    if (notifications.empty()) return;
+void displayTerminalNotifications(
+    const std::vector<std::string>& notifications
+) {
+    if (notifications.empty()) {
+        return;
+    }
+
     std::lock_guard<std::mutex> outputLock(
         bingo::platform::TerminalInput::outputMutex());
+
     for (const auto& notification : notifications) {
         std::cout << "\n" << notification << '\n';
     }
+
     std::cout.flush();
 }
 
@@ -35,20 +83,28 @@ void waitForClientState(
     const std::function<bool(const ClientMessageQueue&)>& complete
 ) {
     std::unique_lock<std::mutex> lock(queue.mutex);
+
     while (!complete(queue)) {
         queue.condition.wait(lock, [&] {
-            return complete(queue) || !queue.terminalNotifications.empty();
+            return complete(queue) ||
+                   canDisplayQueuedNotifications(queue);
         });
-        if (complete(queue)) break;
+
+        if (complete(queue)) {
+            break;
+        }
+
         std::vector<std::string> notifications(
             queue.terminalNotifications.begin(),
             queue.terminalNotifications.end());
         queue.terminalNotifications.clear();
+
         lock.unlock();
         displayTerminalNotifications(notifications);
         lock.lock();
     }
 }
+
 bingo::protocol::Message waitForResponse(
     ClientMessageQueue& messageQueue,
     std::uint64_t requestId
@@ -56,27 +112,40 @@ bingo::protocol::Message waitForResponse(
     std::unique_lock<std::mutex> lock(messageQueue.mutex);
     const auto deadline = std::chrono::steady_clock::now() +
                           std::chrono::seconds(15);
+
     while (true) {
         const bool completed = messageQueue.condition.wait_until(
-            lock, deadline, [&]() {
-                return !messageQueue.terminalNotifications.empty() ||
-                       messageQueue.stopped || messageQueue.opponentDisconnected ||
-                       std::any_of(messageQueue.messages.begin(), messageQueue.messages.end(),
-                           [&](const auto& message) { return message.requestId == requestId; });
+            lock,
+            deadline,
+            [&] {
+                return canDisplayQueuedNotifications(messageQueue) ||
+                       messageQueue.stopped ||
+                       messageQueue.opponentDisconnected ||
+                       std::any_of(
+                           messageQueue.messages.begin(),
+                           messageQueue.messages.end(),
+                           [&](const auto& message) {
+                               return message.requestId == requestId;
+                           });
             });
+
         if (!completed) {
-            throw std::runtime_error("Timed out waiting for server response");
+            throw std::runtime_error(
+                "Timed out waiting for server response");
         }
-        if (!messageQueue.terminalNotifications.empty()) {
+
+        if (canDisplayQueuedNotifications(messageQueue)) {
             std::vector<std::string> notifications(
                 messageQueue.terminalNotifications.begin(),
                 messageQueue.terminalNotifications.end());
             messageQueue.terminalNotifications.clear();
+
             lock.unlock();
             displayTerminalNotifications(notifications);
             lock.lock();
             continue;
         }
+
         break;
     }
 
@@ -90,11 +159,15 @@ bingo::protocol::Message waitForResponse(
     }
 
     bingo::protocol::Message disconnectedResponse;
-    disconnectedResponse.type = bingo::protocol::MessageType::ERROR_MESSAGE;
+    disconnectedResponse.type =
+        bingo::protocol::MessageType::ERROR_MESSAGE;
     disconnectedResponse.requestId = requestId;
-    disconnectedResponse.payload = {{"message", messageQueue.opponentDisconnected
-        ? "Your opponent disconnected"
-        : "Connection to BINGO Server was lost"}};
+    disconnectedResponse.payload = {
+        {"message", messageQueue.opponentDisconnected
+            ? "Your opponent disconnected"
+            : "Connection to BINGO Server was lost"}
+    };
+
     return disconnectedResponse;
 }
 
@@ -102,11 +175,12 @@ std::optional<std::string> readMenuInput(
     ClientMessageQueue& messageQueue,
     const std::string& prompt
 ) {
+    TerminalInputActivity activity(messageQueue);
     bingo::platform::TerminalInput terminalInput;
 
     return terminalInput.readLine(
         prompt,
-        [&]() {
+        [&] {
             std::lock_guard<std::mutex> lock(messageQueue.mutex);
 
             if (messageQueue.stopped ||
@@ -124,13 +198,15 @@ void receiveKeyboardInput(
     ClientMessageQueue& messageQueue,
     std::uint64_t playerId
 ) {
+    TerminalInputActivity activity(messageQueue);
+
     try {
         bingo::platform::TerminalInput terminalInput;
 
         while (true) {
             const auto input = terminalInput.readLine(
                 "\nEnter a number between 1 and 25: ",
-                [&]() {
+                [&] {
                     std::lock_guard<std::mutex> lock(messageQueue.mutex);
 
                     if (messageQueue.stopped ||
@@ -178,7 +254,6 @@ void receiveKeyboardInput(
     catch (const std::exception& exception) {
         {
             std::lock_guard<std::mutex> lock(messageQueue.mutex);
-
             messageQueue.inputError = exception.what();
             messageQueue.stopped = true;
         }
@@ -186,4 +261,3 @@ void receiveKeyboardInput(
         messageQueue.condition.notify_all();
     }
 }
-
