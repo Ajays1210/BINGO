@@ -49,28 +49,14 @@ target_link_libraries(bingo_protocol PUBLIC
         nlohmann_json::nlohmann_json
 )
 
-# Shared networking and server library
+# Shared networking library used by both applications.
 add_library(bingo_network STATIC
         common/src/network/TcpConnection.cpp
         common/src/network/Discovery.cpp
-        server/src/TcpServer.cpp
-        server/src/TcpServerClient.cpp
-        server/src/TcpServerDisconnect.cpp
-        server/src/TcpServerMessaging.cpp
-        server/src/TcpServerRequests.cpp
-        server/src/TcpServerRoomRequests.cpp
-        server/src/TcpServerGameRequests.cpp
-        server/src/TcpServerRematch.cpp
-        server/src/TcpServerGameStart.cpp
-        server/src/TcpServerRooms.cpp
-        server/src/Room.cpp
-        server/src/Lobby.cpp
-        server/src/Game.cpp
 )
 
 target_include_directories(bingo_network PUBLIC
         common/include
-        server/include
 )
 
 target_link_libraries(bingo_network PUBLIC
@@ -79,13 +65,8 @@ target_link_libraries(bingo_network PUBLIC
         Threads::Threads
 )
 
-# Windows socket libraries (Winsock)
-if(WIN32)
-    target_link_libraries(bingo_network PUBLIC
-            ws2_32
-            mswsock
-    )
-endif()
+# Server implementation is maintained as a separate library.
+add_subdirectory(server)
 
 # Server application
 add_executable(bingo_server
@@ -93,7 +74,7 @@ add_executable(bingo_server
 )
 
 target_link_libraries(bingo_server PRIVATE
-        bingo_network
+        bingo_server_core
 )
 
 # Client application
@@ -156,7 +137,7 @@ add_executable(bingo_lobby_tests
 )
 
 target_link_libraries(bingo_lobby_tests PRIVATE
-        bingo_network
+        bingo_server_core
 )
 
 # Game tests
@@ -165,7 +146,7 @@ add_executable(bingo_game_tests
 )
 
 target_link_libraries(bingo_game_tests PRIVATE
-        bingo_network
+        bingo_server_core
 )
 
 # Randomized gameplay stress tests
@@ -174,7 +155,7 @@ add_executable(bingo_randomized_game_tests
 )
 
 target_link_libraries(bingo_randomized_game_tests PRIVATE
-        bingo_network
+        bingo_server_core
 )
 
 # TCP connection tests
@@ -192,7 +173,7 @@ add_executable(bingo_server_integration_tests
 )
 
 target_link_libraries(bingo_server_integration_tests PRIVATE
-        bingo_network
+        bingo_server_core
 )
 
 # Server shutdown edge-case tests
@@ -201,7 +182,7 @@ add_executable(bingo_server_shutdown_edge_case_tests
 )
 
 target_link_libraries(bingo_server_shutdown_edge_case_tests PRIVATE
-        bingo_network
+        bingo_server_core
 )
 
 # Automated TCP multiplayer integration suites
@@ -232,7 +213,7 @@ add_executable(bingo_handshake_validation_tests
 )
 
 target_link_libraries(bingo_handshake_validation_tests PRIVATE
-        bingo_network
+        bingo_server_core
 )
 
 # Client request validation tests
@@ -241,7 +222,7 @@ add_executable(bingo_request_validation_tests
 )
 
 target_link_libraries(bingo_request_validation_tests PRIVATE
-        bingo_network
+        bingo_server_core
 )
 
 # Partial frame disconnect tests
@@ -250,7 +231,7 @@ add_executable(bingo_automated_partial_frame_disconnect_tests
 )
 
 target_link_libraries(bingo_automated_partial_frame_disconnect_tests PRIVATE
-        bingo_network
+        bingo_server_core
 )
 
 # Client notification tests
@@ -285,7 +266,7 @@ add_executable(bingo_room_exit_tests
 )
 
 target_link_libraries(bingo_room_exit_tests PRIVATE
-        bingo_network
+        bingo_server_core
 )
 
 add_test(NAME RoomExitTests
@@ -452,7 +433,7 @@ add_executable(bingo_room_notification_tests
 )
 
 target_link_libraries(bingo_room_notification_tests PRIVATE
-        bingo_network
+        bingo_server_core
 )
 
 add_test(NAME RoomNotificationTests
