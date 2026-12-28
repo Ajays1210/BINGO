@@ -363,7 +363,7 @@ void TcpServer::restoreResumedSession(std::uint64_t playerId) {
     for (const auto& other : room.state->getPlayers()) {
         if (other.playerId == 0 || other.playerId == playerId) continue;
         bingo::protocol::Message notice;
-        notice.type = bingo::protocol::MessageType::PLAYER_JOINED;
+        notice.type = bingo::protocol::MessageType::PLAYER_RECONNECTED;
         notice.payload = bingo::protocol::PlayerJoinedNotification{
             playerName, false, room.id, playerId
         }.toJson();
