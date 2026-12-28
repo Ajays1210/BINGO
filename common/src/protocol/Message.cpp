@@ -55,6 +55,8 @@ std::string_view toString(MessageType type) {
         case MessageType::MAKE_MOVE: return "MAKE_MOVE";
         case MessageType::MOVE_RESULT: return "MOVE_RESULT";
         case MessageType::PLAYER_DISCONNECTED: return "PLAYER_DISCONNECTED";
+        case MessageType::PLAYER_CONNECTION_LOST: return "PLAYER_CONNECTION_LOST";
+        case MessageType::PLAYER_RECONNECTED: return "PLAYER_RECONNECTED";
         case MessageType::GAME_OVER: return "GAME_OVER";
         case MessageType::REMATCH: return "REMATCH";
         case MessageType::LEAVE_ROOM: return "LEAVE_ROOM";
@@ -82,6 +84,8 @@ std::optional<MessageType> messageTypeFromString(
     if (value == "MAKE_MOVE") return MessageType::MAKE_MOVE;
     if (value == "MOVE_RESULT") return MessageType::MOVE_RESULT;
     if (value == "PLAYER_DISCONNECTED") return MessageType::PLAYER_DISCONNECTED;
+    if (value == "PLAYER_CONNECTION_LOST") return MessageType::PLAYER_CONNECTION_LOST;
+    if (value == "PLAYER_RECONNECTED") return MessageType::PLAYER_RECONNECTED;
     if (value == "GAME_OVER") return MessageType::GAME_OVER;
     if (value == "REMATCH") return MessageType::REMATCH;
     if (value == "LEAVE_ROOM") return MessageType::LEAVE_ROOM;
