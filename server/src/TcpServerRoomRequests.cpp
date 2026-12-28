@@ -76,7 +76,7 @@ void TcpServer::handleLobbyRequest(
 
     std::lock_guard<std::mutex> lock(outputMutex);
 
-    if (request.type == bingo::protocol::MessageType::ROOM_CREATED) {
+    if (request.type == bingo::protocol::MessageType::CREATE_ROOM) {
         std::cout << "Player " << playerId
                   << " created Room "
                   << result.outgoingMessages.front().message.payload.at("room_id")
