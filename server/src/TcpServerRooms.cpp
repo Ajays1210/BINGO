@@ -1,5 +1,7 @@
 #include "bingo/server/TcpServer.h"
 
+#include "bingo/logging/Logger.h"
+
 #include "bingo/network/TcpConnection.h"
 #include "bingo/protocol/Message.h"
 #include "bingo/protocol/Payloads.h"
