@@ -1,0 +1,158 @@
+#ifndef BINGO_PROTOCOL_PAYLOADS_H
+#define BINGO_PROTOCOL_PAYLOADS_H
+
+#include <cstdint>
+#include <limits>
+#include <optional>
+#include <string>
+
+#include <nlohmann/json.hpp>
+
+namespace bingo::protocol {
+
+namespace detail {
+
+inline std::optional<std::uint64_t> readUnsigned(
+    const nlohmann::json& object,
+    const char* key
+) {
+    if (!object.is_object() || !object.contains(key)) {
+        return std::nullopt;
+    }
+
+    const auto& value = object.at(key);
+
+    if (value.is_number_unsigned()) {
+        return value.get<std::uint64_t>();
+    }
+
+    if (!value.is_number_integer()) {
+        return std::nullopt;
+    }
+
+    const auto signedValue = value.get<std::int64_t>();
+
+    if (signedValue < 0) {
+        return std::nullopt;
+    }
+
+    return static_cast<std::uint64_t>(signedValue);
+}
+
+} // namespace detail
+
+// Typed payloads keep protocol validation out of networking handlers.
+struct ConnectRequest {
+    std::string playerName;
+
+    static std::optional<ConnectRequest> fromJson(
+        const nlohmann::json& payload
+    ) {
+        if (!payload.is_object() ||
+            !payload.contains("player_name") ||
+            !payload.at("player_name").is_string()) {
+            return std::nullopt;
+        }
+
+        return ConnectRequest{
+            payload.at("player_name").get<std::string>()
+        };
+    }
+
+    nlohmann::json toJson() const {
+        return {{"player_name", playerName}};
+    }
+};
+
+struct JoinRoomRequest {
+    std::uint64_t roomId = 0;
+
+    static std::optional<JoinRoomRequest> fromJson(
+        const nlohmann::json& payload
+    ) {
+        const auto roomId = detail::readUnsigned(payload, "room_id");
+
+        if (!roomId || *roomId == 0) {
+            return std::nullopt;
+        }
+
+        return JoinRoomRequest{*roomId};
+    }
+
+    nlohmann::json toJson() const {
+        return {{"room_id", roomId}};
+    }
+};
+
+struct MakeMoveRequest {
+    int number = 0;
+
+    static std::optional<MakeMoveRequest> fromJson(
+        const nlohmann::json& payload
+    ) {
+        if (!payload.is_object() ||
+            !payload.contains("number") ||
+            !payload.at("number").is_number_integer()) {
+            return std::nullopt;
+        }
+
+        const auto& value = payload.at("number");
+
+        if (value.is_number_unsigned()) {
+            const auto unsignedValue = value.get<std::uint64_t>();
+
+            if (unsignedValue >
+                static_cast<std::uint64_t>(std::numeric_limits<int>::max())) {
+                return std::nullopt;
+            }
+
+            return MakeMoveRequest{static_cast<int>(unsignedValue)};
+        }
+
+        const auto signedValue = value.get<std::int64_t>();
+
+        if (signedValue < std::numeric_limits<int>::min() ||
+            signedValue > std::numeric_limits<int>::max()) {
+            return std::nullopt;
+        }
+
+        return MakeMoveRequest{static_cast<int>(signedValue)};
+    }
+
+    nlohmann::json toJson() const {
+        return {{"number", number}};
+    }
+};
+
+struct ConnectedResponse {
+    std::uint64_t playerId = 0;
+    std::string playerName;
+
+    static std::optional<ConnectedResponse> fromJson(
+        const nlohmann::json& payload
+    ) {
+        const auto playerId = detail::readUnsigned(payload, "player_id");
+
+        if (!playerId || *playerId == 0 ||
+            !payload.contains("player_name") ||
+            !payload.at("player_name").is_string()) {
+            return std::nullopt;
+        }
+
+        return ConnectedResponse{
+            *playerId,
+            payload.at("player_name").get<std::string>()
+        };
+    }
+
+    nlohmann::json toJson() const {
+        return {
+            {"player_id", playerId},
+            {"player_name", playerName}
+        };
+    }
+};
+
+} // namespace bingo::protocol
+
+#endif
