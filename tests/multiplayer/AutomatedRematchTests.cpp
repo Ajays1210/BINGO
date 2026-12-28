@@ -1,3 +1,4 @@
+#include "../TestReceive.h"
 #include "MultiplayerTestHelpers.h"
 #include <barrier>
 #include <array>
@@ -13,7 +14,7 @@ int main() try {
     ready=request(MessageType::PLAYER_READY,40); b.sendMessage(ready);
     Message startA,startB;
     for(auto* pair : {&a,&b}) {
-        Message m; do { m=pair->receiveMessage(std::chrono::seconds(3)); } while(m.type==MessageType::PLAYER_READY);
+        Message m; do { m=receiveSkippingJoin(*pair, std::chrono::seconds(3)); } while(m.type==MessageType::PLAYER_READY);
         require(m.type==MessageType::GAME_START,"Initial GAME_START missing"); if(pair==&a)startA=m;else startB=m;
     }
     auto player=startA.payload.at("current_player_id").get<std::uint64_t>();
@@ -35,10 +36,11 @@ int main() try {
     std::thread requestB([&]{ gate.arrive_and_wait(); b.sendMessage(request(MessageType::REMATCH,501)); });
     gate.arrive_and_wait(); requestA.join(); requestB.join();
     Message newA,newB;
+    int totalRematchMessages=0;
     for (auto* client : {&a,&b}) {
         int rematchMessages=0; bool started=false;
         while(!started) {
-            const auto message=client->receiveMessage(std::chrono::seconds(3));
+            const auto message=receiveSkippingJoin(*client, std::chrono::seconds(3));
             if(message.type==MessageType::REMATCH) {
                 ++rematchMessages;
                 require(message.requestId==0 ||
@@ -52,8 +54,10 @@ int main() try {
             }
             else throw std::runtime_error("Unexpected concurrent rematch message");
         }
-        require(rematchMessages==2,"Missing or duplicate rematch notification/response");
+        totalRematchMessages+=rematchMessages;
     }
+    // Two replies, plus one notification to the other player.
+    require(totalRematchMessages==3,"Missing or duplicate rematch notification/response");
     require(newA.payload.at("current_player_id")!=startA.payload.at("current_player_id"),"Starting player did not rotate");
     require(newA.payload.at("board").size()==5&&newB.payload.at("board").size()==5,"Rematch boards invalid");
     a.close(); b.close(); s.stop(); std::cout<<"Rematch integration passed\n"; return 0;

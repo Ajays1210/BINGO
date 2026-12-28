@@ -47,6 +47,7 @@ std::string_view toString(MessageType type) {
         case MessageType::CONNECTED: return "CONNECTED";
         case MessageType::CREATE_ROOM: return "CREATE_ROOM";
         case MessageType::JOIN_ROOM: return "JOIN_ROOM";
+    case MessageType::PLAYER_JOINED: return "PLAYER_JOINED";
         case MessageType::ROOM_CREATED: return "ROOM_CREATED";
         case MessageType::ROOM_JOINED: return "ROOM_JOINED";
         case MessageType::PLAYER_READY: return "PLAYER_READY";
@@ -73,6 +74,7 @@ std::optional<MessageType> messageTypeFromString(
     if (value == "CONNECTED") return MessageType::CONNECTED;
     if (value == "CREATE_ROOM") return MessageType::CREATE_ROOM;
     if (value == "JOIN_ROOM") return MessageType::JOIN_ROOM;
+    if (value == "PLAYER_JOINED") return MessageType::PLAYER_JOINED;
     if (value == "ROOM_CREATED") return MessageType::ROOM_CREATED;
     if (value == "ROOM_JOINED") return MessageType::ROOM_JOINED;
     if (value == "PLAYER_READY") return MessageType::PLAYER_READY;

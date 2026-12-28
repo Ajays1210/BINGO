@@ -104,6 +104,24 @@ private:
             if (message.requestId == 0) {
 
                 if (message.type ==
+    bingo::protocol::MessageType::PLAYER_JOINED) {
+
+                    const std::string playerName =
+                        message.payload.at("player_name").get<std::string>();
+
+                    {
+                        std::lock_guard<std::mutex> lock(messageQueue.mutex);
+
+                        messageQueue.terminalNotifications.push_back(
+                            playerName + " joined your room. "
+                            "Mark yourself Ready to start."
+                        );
+                    }
+
+                    messageQueue.condition.notify_all();
+    }
+
+                else if (message.type ==
                     bingo::protocol::MessageType::PLAYER_READY) {
 
                     const std::string playerName =

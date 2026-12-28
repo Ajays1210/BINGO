@@ -13,6 +13,7 @@ namespace bingo::protocol {
         CONNECTED,
         CREATE_ROOM,
         JOIN_ROOM,
+        PLAYER_JOINED,
         ROOM_CREATED,
         ROOM_JOINED,
         PLAYER_READY,

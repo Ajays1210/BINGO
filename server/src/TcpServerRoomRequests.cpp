@@ -142,6 +142,34 @@ void TcpServer::handleJoinRoom(
             std::cout << "Player " << playerId
                       << " joined Room " << roomId << ".\n";
         }
+
+        // Tell the player who was already waiting. The room lock stops the
+        // room changing between the lookup and the send.
+        const LockedRoom locked = lockRoomOf(playerId);
+        std::uint64_t waitingPlayerId = 0;
+
+        if (locked.id == roomId) {
+            std::lock_guard<std::mutex> lock(roomMembershipMutex);
+
+            if (const auto room = roomManager.getRoom(roomId)) {
+                for (const auto& roomPlayer : room->getPlayers()) {
+                    if (roomPlayer.playerId != playerId) {
+                        waitingPlayerId = roomPlayer.playerId;
+                    }
+                }
+            }
+        }
+
+        if (waitingPlayerId != 0) {
+            bingo::protocol::Message notice;
+            notice.type = bingo::protocol::MessageType::PLAYER_JOINED;
+            notice.payload = {
+                {"room_id", roomId},
+                {"player_id", playerId},
+                {"player_name", playerName}
+            };
+            sendToPlayer(waitingPlayerId, notice);
+        }
     }
     else {
         result.type = bingo::protocol::MessageType::ERROR_MESSAGE;
@@ -149,149 +177,6 @@ void TcpServer::handleJoinRoom(
             {"message",
              "Invalid room ID, room full, or you are already in a room"}
         };
-    }
-}
-
-void TcpServer::handlePlayerReady(
-    std::uint64_t playerId,
-    const std::string& playerName,
-    const bingo::protocol::Message& request
-) {
-    const LockedRoom locked = lockRoomOf(playerId);
-
-    bingo::protocol::Message result;
-    result.requestId = request.requestId;
-
-    bool success = false;
-    bool gameStarting = false;
-    const std::uint64_t roomId = locked.id;
-    std::uint64_t currentPlayerId = 0;
-    std::optional<Room> room;
-    std::array<Game::Board, Room::MAX_PLAYERS> boards{};
-
-    {
-        std::lock_guard<std::mutex> lock(roomMembershipMutex);
-
-        if (roomId != 0) {
-            success = roomManager.setPlayerReady(roomId, playerId);
-
-            if (success) {
-                room = roomManager.getRoom(roomId);
-            }
-
-            if (success && room.has_value()) {
-                if (room->areAllPlayersReady()) {
-                    auto game = std::make_shared<Game>(room->getPlayers());
-                    games[roomId] = game;
-
-                    currentPlayerId = game->getCurrentPlayerId();
-
-                    for (std::size_t i = 0; i < Room::MAX_PLAYERS; ++i) {
-                        const Game::Board* board =
-                            game->getBoard(room->getPlayers()[i].playerId);
-
-                        if (board == nullptr) {
-                            throw std::runtime_error(
-                                "Failed to retrieve player board"
-                            );
-                        }
-
-                        boards[i] = *board;
-                    }
-
-                    gameStarting = true;
-                }
-            }
-        }
-    }
-
-    if (!success || !room.has_value()) {
-        result.type = bingo::protocol::MessageType::ERROR_MESSAGE;
-        result.payload = {
-            {"message",
-             "Cannot mark ready: room missing, room not full, or already ready"}
-        };
-
-        if (!sendToPlayer(playerId, result)) {
-            throw std::runtime_error("Failed to send READY error response");
-        }
-
-        return;
-    }
-
-    {
-        std::lock_guard<std::mutex> lock(outputMutex);
-        std::cout << "Player " << playerId
-                  << " is ready in Room " << roomId << ".\n";
-    }
-
-    std::vector<std::pair<std::uint64_t, bingo::protocol::Message>>
-        readyMessages;
-
-    // Publish both READY notifications before any GAME_START messages.
-    for (const auto& roomPlayer : room->getPlayers()) {
-        bingo::protocol::Message readyMessage;
-        readyMessage.type = bingo::protocol::MessageType::PLAYER_READY;
-        readyMessage.requestId =
-            roomPlayer.playerId == playerId ? request.requestId : 0;
-        readyMessage.payload = {
-            {"room_id", roomId},
-            {"player_id", playerId},
-            {"player_name", playerName},
-            {"ready", true}
-        };
-
-        readyMessages.emplace_back(
-            roomPlayer.playerId,
-            std::move(readyMessage)
-        );
-    }
-
-    for (const auto& [recipientId, readyMessage] : readyMessages) {
-        sendToPlayer(recipientId, readyMessage);
-    }
-
-    if (gameStarting) {
-        nlohmann::json gamePlayers = nlohmann::json::array();
-
-        for (const auto& roomPlayer : room->getPlayers()) {
-            gamePlayers.push_back({
-                {"player_id", roomPlayer.playerId},
-                {"player_name", roomPlayer.playerName}
-            });
-        }
-
-        for (std::size_t i = 0; i < Room::MAX_PLAYERS; ++i) {
-            const auto& roomPlayer = room->getPlayers()[i];
-
-            bingo::protocol::Message startMessage;
-            startMessage.type = bingo::protocol::MessageType::GAME_START;
-            startMessage.requestId = 0;
-            startMessage.payload = {
-                {"room_id", roomId},
-                {"player_id", roomPlayer.playerId},
-                {"players", gamePlayers},
-                {"board", boards[i]},
-                {"current_player_id", currentPlayerId},
-                {"turn_seconds",
-                 std::chrono::duration_cast<std::chrono::seconds>(
-                     turnTimeout
-                 ).count()}
-            };
-
-            // A failed send means that player is disconnecting; their
-            // cleanup removes the room. The healthy requester stays.
-            sendToPlayer(roomPlayer.playerId, startMessage);
-        }
-
-        restartTurnClock(locked, true);
-    }
-
-    if (gameStarting) {
-        std::lock_guard<std::mutex> lock(outputMutex);
-        std::cout << "Both players are ready. "
-                  << "Game started in Room " << roomId << ".\n";
-        std::cout << "Game boards sent to both players.\n";
     }
 }
 

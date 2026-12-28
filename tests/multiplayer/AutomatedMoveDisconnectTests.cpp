@@ -1,3 +1,4 @@
+#include "../TestReceive.h"
 #include "MultiplayerTestHelpers.h"
 
 #include <barrier>
@@ -30,7 +31,7 @@ int main() try {
             int readyCount = client == &survivor ? 1 : 0;
             bool started = false;
             while (!started) {
-                const auto message = client->receiveMessage(std::chrono::seconds(3));
+                const auto message = receiveSkippingJoin(*client, std::chrono::seconds(3));
                 if (message.type == MessageType::PLAYER_READY) ++readyCount;
                 else if (message.type == MessageType::GAME_START) {
                     started = true;
@@ -64,7 +65,7 @@ int main() try {
         Message moveResult;
         std::vector<std::vector<int>> histories;
         while (!gotMoveResult || !gotDisconnect) {
-            const auto message = survivor.receiveMessage(std::chrono::seconds(3));
+            const auto message = receiveSkippingJoin(survivor, std::chrono::seconds(3));
             if (message.type == MessageType::MOVE_RESULT ||
                 message.type == MessageType::ERROR_MESSAGE) {
                 require(message.requestId == 51, "Wrong concurrent move response ID");
@@ -91,7 +92,7 @@ int main() try {
             }
         }
         try {
-            static_cast<void>(survivor.receiveMessage(std::chrono::milliseconds(100)));
+            static_cast<void>(receiveSkippingJoin(survivor, std::chrono::milliseconds(100)));
             throw std::runtime_error("Unexpected stale or duplicate message after disconnect sequence");
         } catch (const boost::system::system_error& error) {
             require(error.code() == boost::asio::error::timed_out,

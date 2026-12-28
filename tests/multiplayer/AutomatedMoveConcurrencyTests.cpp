@@ -1,3 +1,4 @@
+#include "../TestReceive.h"
 #include "MultiplayerTestHelpers.h"
 
 #include <barrier>
@@ -19,7 +20,7 @@ Observation collect(TcpConnection& client, std::uint64_t requestId,
     Observation observed;
     bool gotResult = false;
     while (!gotResult || static_cast<int>(observed.histories.size()) < expectedStates) {
-        const auto message = client.receiveMessage(std::chrono::seconds(3));
+        const auto message = receiveSkippingJoin(client, std::chrono::seconds(3));
         if (message.type == MessageType::MOVE_RESULT ||
             message.type == MessageType::ERROR_MESSAGE) {
             require(message.requestId == requestId, "Wrong move response request ID");
@@ -66,7 +67,7 @@ int main() try {
             int readiness = client == &one ? 1 : 0;
             bool started = false;
             while (!started) {
-                const auto m = client->receiveMessage(std::chrono::seconds(3));
+                const auto m = receiveSkippingJoin(*client, std::chrono::seconds(3));
                 if (m.type == MessageType::PLAYER_READY) ++readiness;
                 else if (m.type == MessageType::GAME_START) started = true;
                 else throw std::runtime_error("Unexpected startup message");
@@ -94,7 +95,7 @@ int main() try {
         auto finishStates = [accepted](TcpConnection& client,
                                        std::vector<std::vector<int>> histories) {
             while (static_cast<int>(histories.size()) < accepted) {
-                const auto m=client.receiveMessage(std::chrono::seconds(3));
+                const auto m=receiveSkippingJoin(client, std::chrono::seconds(3));
                 require(m.type==MessageType::GAME_STATE,"Expected GAME_STATE broadcast");
                 auto h=m.payload.at("number_history").get<std::vector<int>>();
                 if(!histories.empty()) {

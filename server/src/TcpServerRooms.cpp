@@ -15,10 +15,12 @@ using Clock = std::chrono::steady_clock;
 
 void TcpServer::setTimeouts(
     std::chrono::milliseconds turn,
-    std::chrono::milliseconds idle
+    std::chrono::milliseconds idle,
+    std::chrono::milliseconds waiting
 ) {
     turnTimeout = turn;
     idleTimeout = idle;
+    waitingTimeout = waiting;
 }
 
 TcpServer::LockedRoom TcpServer::lockRoomOf(std::uint64_t playerId) {
@@ -131,9 +133,9 @@ void TcpServer::skipExpiredTurns() {
     }
 }
 
-    void TcpServer::closeIdleClients() {
+void TcpServer::closeIdleClients() {
     // Players in a room with no game yet are waiting for each other,
-    // so their silence does not count as being idle.
+    // so they get the longer waiting limit.
     std::unordered_set<std::uint64_t> waiting;
 
     {
@@ -150,15 +152,14 @@ void TcpServer::skipExpiredTurns() {
 
     {
         std::lock_guard<std::mutex> lock(playersMutex);
-        const auto now = Clock::now();
-        const auto limit = (now - idleTimeout).time_since_epoch().count();
+        const auto now = Clock::now().time_since_epoch();
 
         for (const auto& [playerId, session] : clientSessions) {
-            if (waiting.count(playerId) != 0) {
-                // The idle period starts again once the wait is over.
-                session->lastActive.store(now.time_since_epoch().count());
-            }
-            else if (session->lastActive.load() < limit) {
+            const auto limit =
+                waiting.count(playerId) != 0 ? waitingTimeout : idleTimeout;
+            const Clock::duration lastActive{session->lastActive.load()};
+
+            if (now - lastActive > limit) {
                 idle.push_back(session);
             }
         }

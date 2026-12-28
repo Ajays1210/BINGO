@@ -1,3 +1,4 @@
+#include "TestReceive.h"
 #include "bingo/network/Discovery.h"
 #include "bingo/network/TcpConnection.h"
 #include "bingo/protocol/Message.h"
@@ -32,7 +33,7 @@ Message request(TcpConnection& client, MessageType type,
     message.requestId = nextId++;
     message.payload = std::move(payload);
     client.sendMessage(message);
-    return client.receiveMessage(std::chrono::seconds(5));
+    return receiveSkippingJoin(client, std::chrono::seconds(5));
 }
 
 void testLeaveRoom(boost::asio::io_context& io, std::uint16_t port) {
@@ -55,7 +56,7 @@ void testLeaveRoom(boost::asio::io_context& io, std::uint16_t port) {
                 MessageType::ROOM_LEFT,
             "leaver must get ROOM_LEFT");
 
-    const auto notice = second.receiveMessage(std::chrono::seconds(5));
+    const auto notice = receiveSkippingJoin(second, std::chrono::seconds(5));
     require(notice.type == MessageType::PLAYER_DISCONNECTED &&
                 notice.payload.at("message") == "first left the room",
             "opponent must be told");
@@ -89,7 +90,7 @@ void testTimers(boost::asio::io_context& io) {
 
         Message message;
         do {
-            message = first.receiveMessage(std::chrono::seconds(5));
+            message = receiveSkippingJoin(first, std::chrono::seconds(5));
         } while (message.type != MessageType::TURN_SKIPPED);
 
         require(message.payload.at("next_player_id") !=
@@ -102,7 +103,7 @@ void testTimers(boost::asio::io_context& io) {
         try {
             while (std::chrono::steady_clock::now() - start <
                    std::chrono::seconds(10)) {
-                first.receiveMessage(std::chrono::seconds(5));
+                receiveSkippingJoin(first, std::chrono::seconds(5));
             }
         }
         catch (const boost::system::system_error& error) {
