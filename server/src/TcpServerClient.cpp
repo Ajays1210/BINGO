@@ -176,10 +176,10 @@ void TcpServer::handleConnect(
     response.requestId = request.requestId;
     response.payload = bingo::protocol::ConnectedResponse{
         playerId,
-        playerName
+        playerName,
+        "success",
+        "Connected to BINGO Server"
     }.toJson();
-    response.payload["status"] = "success";
-    response.payload["message"] = "Connected to BINGO Server";
 
     context->connection->asyncSendMessage(
         response,
