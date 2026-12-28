@@ -126,6 +126,7 @@ namespace bingo::server {
         void skipExpiredTurns();
         void closeIdleClients();
         void expireDisconnectedPlayers();
+        void restoreResumedSession(std::uint64_t playerId);
 
         std::unordered_map<
             std::uint64_t,
