@@ -13,8 +13,8 @@
 
 namespace bingo::server {
 
-    // Who is in which room, and the rules for getting in and out. It knows
-    // nothing about sockets and is not thread safe: the caller locks it.
+    // Domain model for room membership and lobby rules. It has no socket
+    // or wire-protocol dependency and is not thread safe: the caller locks it.
     class Lobby {
     public:
         using Rooms =
