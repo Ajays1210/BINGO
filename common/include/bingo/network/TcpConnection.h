@@ -6,6 +6,7 @@
 #include <boost/asio.hpp>
 
 #include <array>
+#include <chrono>
 #include <atomic>
 #include <cstdint>
 #include <deque>
@@ -30,6 +31,7 @@ namespace bingo::network {
         TcpSocket socket;
         using Strand = boost::asio::strand<boost::asio::any_io_executor>;
         Strand strand;
+        boost::asio::steady_timer writeTimer;
         std::atomic<State> publishedState{State::Closed};
         bool asyncClosing = false;
         std::shared_ptr<boost::asio::ip::tcp::resolver> resolver;
@@ -42,12 +44,15 @@ namespace bingo::network {
         };
         std::deque<PendingWrite> writeQueue;
         bool writeActive = false;
+        bool writeTimedOut = false;
 
         void startWrite();
         void operationFinished();
         void finishCloseIfReady();
 
     public:
+        static constexpr std::chrono::seconds ASYNC_SEND_TIMEOUT{5};
+
         explicit TcpConnection(boost::asio::io_context& ioContext);
         explicit TcpConnection(TcpSocket&& acceptedSocket);
 
