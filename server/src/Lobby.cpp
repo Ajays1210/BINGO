@@ -45,6 +45,42 @@ bool Lobby::setReady(std::uint64_t playerId) {
     return true;
 }
 
+    std::optional<Game::MoveResult> Lobby::makeMove(
+        std::uint64_t playerId,
+        int number
+    ) {
+    const auto state = find(roomIdOf(playerId));
+
+    if (!state || !state->game) {
+        return std::nullopt;
+    }
+
+    return state->game->makeMove(playerId, number);
+}
+
+    Lobby::RematchStatus Lobby::requestRematch(std::uint64_t playerId) {
+    const auto state = find(roomIdOf(playerId));
+
+    if (!state || !state->game || !state->game->isGameOver()) {
+        return RematchStatus::UNAVAILABLE;
+    }
+
+    state->rematchVotes.insert(playerId);
+
+    if (state->rematchVotes.size() < Room::MAX_PLAYERS) {
+        return RematchStatus::WAITING;
+    }
+
+    const std::size_t nextStartingIndex =
+        (state->game->getStartingPlayerIndex() + 1) % Room::MAX_PLAYERS;
+
+    state->game = std::make_shared<Game>(
+        state->room.getPlayers(), nextStartingIndex);
+    state->rematchVotes.clear();
+
+    return RematchStatus::STARTED;
+}
+
 std::uint64_t Lobby::closeRoomOf(std::uint64_t playerId) {
     const std::uint64_t roomId = roomIdOf(playerId);
     const auto state = find(roomId);

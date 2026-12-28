@@ -30,6 +30,18 @@ namespace bingo::server {
         // the room is not full or the player is already ready.
         bool setReady(std::uint64_t playerId);
 
+        enum class RematchStatus { UNAVAILABLE, WAITING, STARTED };
+
+        // Nothing if the player is not in a started game.
+        std::optional<Game::MoveResult> makeMove(
+            std::uint64_t playerId,
+            int number
+        );
+
+        // Records the player's vote. Starts a new game, with the other
+        // player going first, once both have asked.
+        RematchStatus requestRematch(std::uint64_t playerId);
+        
         // Closes the player's room, removing both players. Returns the other
         // player's ID, or 0 if there was none.
         std::uint64_t closeRoomOf(std::uint64_t playerId);
