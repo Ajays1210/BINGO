@@ -208,6 +208,65 @@ struct PlayerReadyNotification {
     }
 };
 
+
+struct RoomSummaryResponse {
+    std::uint64_t roomId = 0;
+    std::size_t playerCount = 0;
+    std::size_t maxPlayers = 0;
+
+    static std::optional<RoomSummaryResponse> fromJson(
+        const nlohmann::json& payload
+    ) {
+        const auto roomId = detail::readUnsigned(payload, "room_id");
+        const auto playerCount = detail::readUnsigned(payload, "player_count");
+        const auto maxPlayers = detail::readUnsigned(payload, "max_players");
+
+        if (!roomId || *roomId == 0 || !playerCount || !maxPlayers ||
+            *playerCount > *maxPlayers) {
+            return std::nullopt;
+        }
+
+        if (*playerCount > std::numeric_limits<std::size_t>::max() ||
+            *maxPlayers > std::numeric_limits<std::size_t>::max()) {
+            return std::nullopt;
+        }
+
+        return RoomSummaryResponse{
+            *roomId,
+            static_cast<std::size_t>(*playerCount),
+            static_cast<std::size_t>(*maxPlayers)
+        };
+    }
+
+    nlohmann::json toJson() const {
+        return {
+            {"room_id", roomId},
+            {"player_count", playerCount},
+            {"max_players", maxPlayers}
+        };
+    }
+};
+
+struct ErrorResponse {
+    std::string message;
+
+    static std::optional<ErrorResponse> fromJson(
+        const nlohmann::json& payload
+    ) {
+        if (!payload.is_object() ||
+            !payload.contains("message") ||
+            !payload.at("message").is_string()) {
+            return std::nullopt;
+        }
+
+        return ErrorResponse{payload.at("message").get<std::string>()};
+    }
+
+    nlohmann::json toJson() const {
+        return {{"message", message}};
+    }
+};
+
 } // namespace bingo::protocol
 
 #endif
