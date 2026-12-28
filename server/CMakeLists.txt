@@ -8,7 +8,6 @@ add_library(bingo_server_core STATIC
         src/TcpServerRoomRequests.cpp
         src/TcpServerGameRequests.cpp
         src/TcpServerRematch.cpp
-        src/TcpServerGameStart.cpp
         src/TcpServerRooms.cpp
         src/Room.cpp
         src/Lobby.cpp
