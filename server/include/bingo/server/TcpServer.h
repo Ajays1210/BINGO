@@ -17,7 +17,6 @@
 #include <mutex>
 #include <optional>
 #include <string>
-#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -40,8 +39,6 @@ namespace bingo::server {
 
     struct ClientSession {
         std::shared_ptr<bingo::network::TcpConnection> connection;
-        // Serializes sendMessage and registered-session close operations.
-        std::mutex sendMutex;
         // steady_clock ticks of the last request, for the idle timeout.
         std::atomic<std::chrono::steady_clock::rep> lastActive{0};
     };
@@ -59,16 +56,15 @@ namespace bingo::server {
             Complete
         };
 
+        boost::asio::io_context& ioContext;
         boost::asio::ip::tcp::acceptor acceptor;
-        ClientThreadLauncher clientThreadLauncher;
+        boost::asio::steady_timer maintenanceTimer;
         ShutdownHook shutdownHook;
-        // Serializes acceptor operations with shutdown closure.
-        mutable std::mutex acceptorMutex;
 
         // Serializes shutdown owners and records whether socket interruption
         // completed. A recursive call by the current owner is a no-op; other
         // callers wait for the owner and retry after a failed attempt.
-        std::recursive_mutex shutdownMutex;
+        std::mutex shutdownMutex;
         ShutdownState shutdownState = ShutdownState::NotStarted;
 
         // Allocated with fetch_add so concurrent CONNECT handshakes get
@@ -78,15 +74,27 @@ namespace bingo::server {
         // Set before acceptor closure; send and registration paths consult it.
         std::atomic<bool> stopping{false};
 
-        struct ClientThread {
-            std::thread thread;
-            std::shared_ptr<std::atomic<bool>> finished;
+
+        struct ClientContext {
+            std::shared_ptr<bingo::network::TcpConnection> connection;
+            boost::asio::steady_timer handshakeTimer;
+            std::uint64_t playerId = 0;
+            std::string playerName;
+            bool authenticated = false;
+            bool cleanedUp = false;
+
+            ClientContext(
+                boost::asio::io_context& context,
+                std::shared_ptr<bingo::network::TcpConnection> socket
+            )
+                : connection(std::move(socket)),
+                  handshakeTimer(context) {}
         };
 
-        // Protects only the clientThreads container. Never join a thread while
-        // holding this mutex; handlers may need server state during cleanup.
-        std::mutex clientThreadsMutex;
-        std::vector<ClientThread> clientThreads;
+        std::unordered_map<
+            std::shared_ptr<bingo::network::TcpConnection>,
+            std::shared_ptr<ClientContext>
+        > clientContexts;
 
         // Tracks accepted sockets from accept through final handler cleanup.
         // Snapshot this set under lock and close connections after unlocking.
@@ -119,11 +127,29 @@ namespace bingo::server {
         LockedRoom lockRoomById(std::uint64_t roomId);
         // The caller must hold the room's mutex.
         void restartTurnClock(const LockedRoom& room, bool running);
-        void runTimers();
+        void scheduleMaintenance();
+        void acceptNext();
+        void handleClient(std::shared_ptr<bingo::network::TcpConnection> client);
+        void readClientMessage(
+            const std::shared_ptr<struct ClientContext>& context
+        );
+        void handleConnect(
+            const std::shared_ptr<struct ClientContext>& context,
+            bingo::protocol::Message request
+        );
+        void closeClient(
+            const std::shared_ptr<struct ClientContext>& context,
+            const std::string& reason
+        );
         void skipExpiredTurns();
         void closeIdleClients();
         // Protects console output only; do not nest it with registry locks.
         std::mutex outputMutex;
+
+        std::unordered_map<
+            std::uint64_t,
+            std::weak_ptr<ClientContext>
+        > playerContexts;
 
         std::unordered_map<std::uint64_t, std::string> players;
 
@@ -137,10 +163,6 @@ namespace bingo::server {
         bool sendToPlayer(
             std::uint64_t playerId,
             const bingo::protocol::Message& message
-        );
-
-        void handleClient(
-            std::shared_ptr<bingo::network::TcpConnection> client
         );
 
         void processClientRequest(
@@ -172,7 +194,6 @@ namespace bingo::server {
             const std::shared_ptr<bingo::network::TcpConnection>& client
         );
 
-        bool forceShutdownNoThrow() noexcept;
 
         // Takes the player (and any opponent) out of their room and tells the
         // opponent why. Returns false if the player was not in a room.
@@ -183,14 +204,12 @@ namespace bingo::server {
         );
 
     public:
-        // Each connection has its own thread, so their number is capped.
+        // Connections are serviced concurrently by one Asio event loop.
         static constexpr std::size_t MAX_CONNECTIONS = 64;
 
         TcpServer(
             boost::asio::io_context& ioContext,
             std::uint16_t port,
-            std::function<std::thread(std::function<void()>)>
-                threadLauncher = {},
             std::function<void()> shutdownAction = {}
         );
 
