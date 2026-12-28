@@ -54,11 +54,11 @@ bool TcpServer::releaseRoom(
         notice.requestId = 0;
         notice.payload =
             bingo::protocol::PlayerDisconnectedNotification{
-                playerName + " " + reason
+                playerName + " " + reason,
+                roomId,
+                playerId,
+                playerName
             }.toJson();
-        notice.payload["room_id"] = roomId;
-        notice.payload["player_id"] = playerId;
-        notice.payload["player_name"] = playerName;
 
         if (!sendToPlayer(remainingPlayerId, notice) && !stopping.load()) {
             std::cerr << "Could not notify Player " << remainingPlayerId
