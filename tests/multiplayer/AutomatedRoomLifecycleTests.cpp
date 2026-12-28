@@ -43,42 +43,28 @@ void testJoinAndDisconnectRace() {
         joinThread.join();
         disconnectThread.join();
 
-        Message joinResponse;
-        bool gotJoinResponse = false;
-        bool gotDisconnect = false;
-
-        while (!gotJoinResponse ||
-               (joinResponse.type == MessageType::ROOM_JOINED &&
-                !gotDisconnect)) {
-            const auto message =
-                receiveSkippingJoin(joiner, std::chrono::seconds(3));
-
-            if (message.requestId == 21 &&
-                (message.type == MessageType::ROOM_JOINED ||
-                 message.type == MessageType::ERROR_MESSAGE)) {
-                require(!gotJoinResponse,
-                        "Join/disconnect race produced duplicate join responses");
-                joinResponse = message;
-                gotJoinResponse = true;
-            }
-            else if (message.type == MessageType::PLAYER_DISCONNECTED) {
-                require(!gotDisconnect,
-                        "Join/disconnect race produced duplicate disconnect notices");
-                gotDisconnect = true;
-            }
-            else {
-                throw std::runtime_error(
-                    "Unexpected message during join/disconnect race");
-            }
-        }
+        const auto joinResponse =
+            receiveSkippingJoin(joiner, std::chrono::seconds(3));
+        require(joinResponse.requestId == 21 &&
+                    (joinResponse.type == MessageType::ROOM_JOINED ||
+                     joinResponse.type == MessageType::ERROR_MESSAGE),
+                "Join/disconnect race did not return its correlated response first");
 
         if (joinResponse.type == MessageType::ROOM_JOINED) {
-            require(gotDisconnect,
-                    "Successful join was not followed by room cleanup notice");
+            receive(joiner, MessageType::PLAYER_DISCONNECTED,
+                    "cleanup after successful join/disconnect race");
         }
         else {
-            require(!gotDisconnect,
-                    "Failed join received a disconnect notice for a room it never joined");
+            try {
+                static_cast<void>(
+                    receiveSkippingJoin(joiner, std::chrono::milliseconds(100)));
+                throw std::runtime_error(
+                    "Failed join received a stale disconnect or room message");
+            }
+            catch (const boost::system::system_error& error) {
+                require(error.code() == boost::asio::error::timed_out,
+                        "Joiner connection failed after a rejected join");
+            }
         }
 
         try {
