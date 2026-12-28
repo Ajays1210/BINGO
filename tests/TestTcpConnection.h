@@ -4,6 +4,7 @@
 
 #include <boost/asio.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <functional>
 #include <memory>
@@ -21,7 +22,7 @@ private:
     std::shared_ptr<bingo::network::TcpConnection> connection;
 
     struct PendingReceive {
-        bool completed = false;
+        std::atomic<bool> completed{false};
         boost::system::error_code error;
         std::optional<Message> message;
     };
@@ -63,21 +64,20 @@ public:
     void connect(const std::string& host, std::uint16_t port) {
         restartContext();
         boost::system::error_code result;
-        bool completed = false;
+        std::atomic<bool> completed{false};
 
         connection->asyncConnect(
             host,
             port,
             [&](const boost::system::error_code& error) {
                 result = error;
-                completed = true;
+                completed.store(true, std::memory_order_release);
             }
         );
-        pumpUntil([&] { return completed; });
+        pumpUntil([&] {
+            return completed.load(std::memory_order_acquire);
+        });
 
-        if (!completed) {
-            throw std::runtime_error("Asynchronous test connect did not complete");
-        }
         if (result) {
             throw boost::system::system_error(result);
         }
@@ -86,20 +86,19 @@ public:
     void sendMessage(const Message& message) {
         restartContext();
         boost::system::error_code result;
-        bool completed = false;
+        std::atomic<bool> completed{false};
 
         connection->asyncSendMessage(
             message,
             [&](const boost::system::error_code& error) {
                 result = error;
-                completed = true;
+                completed.store(true, std::memory_order_release);
             }
         );
-        pumpUntil([&] { return completed; });
+        pumpUntil([&] {
+            return completed.load(std::memory_order_acquire);
+        });
 
-        if (!completed) {
-            throw std::runtime_error("Asynchronous test send did not complete");
-        }
         if (result) {
             throw boost::system::system_error(result);
         }
@@ -122,64 +121,44 @@ public:
                     if (!error) {
                         pending->message = std::move(message);
                     }
-                    pending->completed = true;
+                    pending->completed.store(
+                        true,
+                        std::memory_order_release
+                    );
                 }
             );
         }
 
         const auto pending = pendingReceive;
-        if (pending->completed) {
-            pendingReceive.reset();
-            if (pending->error) {
-                throw boost::system::system_error(pending->error);
+        if (!pending->completed.load(std::memory_order_acquire)) {
+            if (timeout == std::chrono::milliseconds::max()) {
+                pumpUntil([&] {
+                    return pending->completed.load(
+                        std::memory_order_acquire
+                    );
+                });
+            } else {
+                ioContext.run_for(timeout);
             }
-            if (!pending->message) {
-                throw std::runtime_error(
-                    "Asynchronous test receive returned no message"
-                );
-            }
-            return std::move(*pending->message);
         }
 
-        bool timedOut = false;
-        boost::asio::steady_timer timer(ioContext);
-
-        if (timeout != std::chrono::milliseconds::max()) {
-            timer.expires_after(timeout);
-            timer.async_wait([&](const boost::system::error_code& error) {
-                if (!error && !pending->completed) {
-                    timedOut = true;
-                }
-            });
-
-            ioContext.run_for(timeout);
-        } else {
-            pumpUntil([&] { return pending->completed; });
-        }
-
-        if (pending->completed) {
-            boost::system::error_code ignored;
-            timer.cancel(ignored);
-            pendingReceive.reset();
-
-            if (pending->error) {
-                throw boost::system::system_error(pending->error);
-            }
-            if (!pending->message) {
-                throw std::runtime_error(
-                    "Asynchronous test receive returned no message"
-                );
-            }
-            return std::move(*pending->message);
-        }
-
-        if (timedOut) {
+        if (!pending->completed.load(std::memory_order_acquire)) {
             throw boost::system::system_error(
                 boost::asio::error::timed_out
             );
         }
 
-        throw std::runtime_error("Asynchronous test receive did not complete");
+        pendingReceive.reset();
+
+        if (pending->error) {
+            throw boost::system::system_error(pending->error);
+        }
+        if (!pending->message) {
+            throw std::runtime_error(
+                "Asynchronous test receive returned no message"
+            );
+        }
+        return std::move(*pending->message);
     }
 
     bool isOpen() const {
@@ -193,18 +172,17 @@ public:
 
         restartContext();
         boost::system::error_code result;
-        bool completed = false;
+        std::atomic<bool> completed{false};
         connection->asyncClose(
             [&](const boost::system::error_code& error) {
                 result = error;
-                completed = true;
+                completed.store(true, std::memory_order_release);
             }
         );
-        pumpUntil([&] { return completed; });
+        pumpUntil([&] {
+            return completed.load(std::memory_order_acquire);
+        });
 
-        if (!completed) {
-            throw std::runtime_error("Asynchronous test close did not complete");
-        }
         if (result) {
             throw boost::system::system_error(result);
         }
