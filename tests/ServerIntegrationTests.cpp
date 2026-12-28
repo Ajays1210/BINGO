@@ -466,8 +466,16 @@ void runIntegrationTest() {
             "Game state contains the wrong called number"
         );
 
-        // 7. Disconnect player one, then resume with the issued bearer token.
+        // 7. Disconnect player one, verify the temporary notice, then resume.
         playerOne.close();
+
+        const Message temporaryDisconnect = playerTwo.receiveMessage(
+            std::chrono::seconds(3)
+        );
+        require(
+            temporaryDisconnect.type == MessageType::PLAYER_CONNECTION_LOST,
+            "Opponent was not notified of the temporary disconnect"
+        );
 
         TcpConnection resumedPlayerOne(clientIo);
         resumedPlayerOne.connect("127.0.0.1", port);
@@ -512,7 +520,7 @@ void runIntegrationTest() {
             std::chrono::seconds(3)
         );
         require(
-            reconnectNotice.type == MessageType::PLAYER_JOINED,
+            reconnectNotice.type == MessageType::PLAYER_RECONNECTED,
             "Opponent was not notified when the player reconnected"
         );
 
@@ -578,7 +586,7 @@ void runIntegrationTest() {
             << "  - Move acceptance and state broadcasting\n"
             << "  - Resume token issuance and single-use rotation\n"
             << "  - Player identity and game-state restoration after reconnect\n"
-            << "  - Opponent reconnect notification\n"
+            << "  - Temporary disconnect and reconnect notifications\n"
             << "  - Shutdown with three blocked client handlers\n"
             << "  - Idempotent stop and prompt handler completion\n";
 
