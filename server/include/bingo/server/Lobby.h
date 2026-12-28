@@ -32,6 +32,7 @@ namespace bingo::server {
             bool updateTurnClock = false;
             bool turnClockRunning = false;
             bool gameRestarted = false;
+            std::uint64_t resetIdlePlayerId = 0;
         };
 
         // Returns the new room's ID, or nothing if the player is invalid or
