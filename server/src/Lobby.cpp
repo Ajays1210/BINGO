@@ -23,7 +23,7 @@ bool Lobby::joinRoom(std::uint64_t roomId, const RoomPlayer& player) {
     const auto state = find(roomId);
 
     if (!state || roomIdOf(player.playerId) != 0 ||
-        !state->room.addPlayer(player)) {
+        !state->addPlayer(player)) {
         return false;
     }
 
@@ -34,12 +34,12 @@ bool Lobby::joinRoom(std::uint64_t roomId, const RoomPlayer& player) {
 bool Lobby::setReady(std::uint64_t playerId) {
     const auto state = find(roomIdOf(playerId));
 
-    if (!state || !state->room.setPlayerReady(playerId)) {
+    if (!state || !state->setPlayerReady(playerId)) {
         return false;
     }
 
-    if (state->room.areAllPlayersReady()) {
-        state->game = std::make_shared<Game>(state->room.getPlayers());
+    if (state->areAllPlayersReady()) {
+        state->game = std::make_shared<Game>(state->getPlayers());
     }
 
     return true;
@@ -80,7 +80,7 @@ Lobby::RematchStatus Lobby::requestRematch(std::uint64_t playerId) {
         (state->game->getStartingPlayerIndex() + 1) % Room::MAX_PLAYERS;
 
     state->game = std::make_shared<Game>(
-        state->room.getPlayers(), nextStartingIndex);
+        state->getPlayers(), nextStartingIndex);
     state->rematchVotes.clear();
 
     return RematchStatus::STARTED;
@@ -97,7 +97,7 @@ std::uint64_t Lobby::closeRoomOf(std::uint64_t playerId) {
     std::uint64_t otherPlayerId = 0;
 
     // Unused seats have player ID 0.
-    for (const auto& player : state->room.getPlayers()) {
+    for (const auto& player : state->getPlayers()) {
         if (player.playerId != 0 && player.playerId != playerId) {
             otherPlayerId = player.playerId;
         }
