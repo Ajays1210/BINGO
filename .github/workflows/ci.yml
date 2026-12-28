@@ -6,6 +6,7 @@ on:
       - v2
       - review/fix-all-priorities
       - review/complete-priority-fixes
+      - review/accepted-socket-error-handling
   pull_request:
     branches:
       - v2
