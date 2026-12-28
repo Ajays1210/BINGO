@@ -12,7 +12,6 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -46,12 +45,10 @@ namespace bingo::server {
 
     class TcpServer {
     private:
-        using ShutdownHook = std::function<void()>;
 
         boost::asio::io_context& ioContext;
         boost::asio::ip::tcp::acceptor acceptor;
         boost::asio::steady_timer maintenanceTimer;
-        ShutdownHook shutdownHook;
 
         // Allocated with fetch_add so concurrent CONNECT handshakes get
         // distinct IDs without a registry lock.
@@ -192,8 +189,7 @@ namespace bingo::server {
 
         TcpServer(
             boost::asio::io_context& ioContext,
-            std::uint16_t port,
-            std::function<void()> shutdownAction = {}
+            std::uint16_t port
         );
 
         std::uint16_t getPort() const;
