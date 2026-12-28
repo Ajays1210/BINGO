@@ -5,6 +5,7 @@ on:
     branches:
       - v2
       - review/fix-all-priorities
+      - review/complete-priority-fixes
   pull_request:
     branches:
       - v2
