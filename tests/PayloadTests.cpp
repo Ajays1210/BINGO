@@ -29,6 +29,23 @@ bool testConnectRequestRejectsInvalidNameType() {
     return !ConnectRequest::fromJson({{"player_name", 123}});
 }
 
+bool testConnectRequestResumeTokenRoundTrip() {
+    const ConnectRequest request{"Player One", std::string("opaque-token")};
+    const auto parsed = ConnectRequest::fromJson(request.toJson());
+    return parsed && parsed->playerName == request.playerName &&
+           parsed->resumeToken == request.resumeToken;
+}
+
+bool testConnectRequestRejectsInvalidResumeToken() {
+    return !ConnectRequest::fromJson({
+        {"player_name", "Player One"},
+        {"resume_token", 42}
+    }) && !ConnectRequest::fromJson({
+        {"player_name", "Player One"},
+        {"resume_token", ""}
+    });
+}
+
 bool testJoinRoomRequestRoundTrip() {
     const JoinRoomRequest request{1001};
     const auto parsed = JoinRoomRequest::fromJson(request.toJson());
@@ -79,6 +96,15 @@ bool testConnectedResponseRejectsZeroPlayerId() {
         {"player_id", 0},
         {"player_name", "Player"}
     });
+}
+
+bool testConnectedResponseResumeFieldsRoundTrip() {
+    ConnectedResponse response{42, "Player Two"};
+    response.resumeToken = "opaque-token";
+    response.resumed = true;
+    const auto parsed = ConnectedResponse::fromJson(response.toJson());
+    return parsed && parsed->resumeToken == response.resumeToken &&
+           parsed->resumed;
 }
 
 
@@ -145,7 +171,8 @@ bool testGameStartPayloadRoundTrip() {
             {{"player_id", 2}, {"player_name", "Two"}}
         })},
         {"board", makeValidBoard()},
-        {"turn_seconds", 60}
+        {"turn_seconds", 60},
+        {"room_id", 1001}
     };
     const auto parsed =
         bingo::protocol::GameStartNotification::fromJson(payload);
@@ -154,7 +181,8 @@ bool testGameStartPayloadRoundTrip() {
            parsed->currentPlayerId == 2 &&
            parsed->players.size() == 2 &&
            parsed->board.size() == 5 &&
-           parsed->turnSeconds == 60;
+           parsed->turnSeconds == 60 &&
+           parsed->roomId == 1001;
 }
 
 bool testGameStartRejectsMalformedBoard() {
@@ -251,6 +279,38 @@ bool testPlayerDisconnectedPayload() {
     return parsed && parsed->message == "Opponent left";
 }
 
+bool testRematchRequestAllowsOmittedRoomId() {
+    const auto parsed = bingo::protocol::RematchRequest::fromJson(
+        nlohmann::json::object());
+    return parsed.has_value() && !parsed->roomId.has_value();
+}
+
+bool testRematchRequestRoundTripsRoomId() {
+    const auto parsed = bingo::protocol::RematchRequest::fromJson(
+        nlohmann::json{{"room_id", std::uint64_t{1001}}});
+    if (!parsed || parsed->roomId.value_or(0) != 1001) {
+        return false;
+    }
+
+    const auto serialized = parsed->toJson();
+    if (!serialized.is_object() ||
+        serialized.value("room_id", std::uint64_t{0}) != 1001) {
+        return false;
+    }
+
+    const auto roundTrip =
+        bingo::protocol::RematchRequest::fromJson(serialized);
+    return roundTrip && roundTrip->roomId.value_or(0) == 1001;
+}
+
+bool testRematchRequestRejectsMalformedRoomId() {
+    return !bingo::protocol::RematchRequest::fromJson(nullptr) &&
+           !bingo::protocol::RematchRequest::fromJson({{"room_id", 0}}) &&
+           !bingo::protocol::RematchRequest::fromJson({{"room_id", -1}}) &&
+           !bingo::protocol::RematchRequest::fromJson({{"room_id", 1.5}}) &&
+           !bingo::protocol::RematchRequest::fromJson({{"room_id", "1001"}});
+}
+
 bool testRematchPayload() {
     const auto parsed =
         bingo::protocol::RematchNotification::fromJson({
@@ -258,7 +318,6 @@ bool testRematchPayload() {
         });
     return parsed && parsed->status == "waiting";
 }
-
 } // namespace
 
 int main() {
@@ -268,6 +327,10 @@ int main() {
         {"CONNECT request round trip", testConnectRequestRoundTrip},
         {"CONNECT request rejects invalid name type",
          testConnectRequestRejectsInvalidNameType},
+        {"CONNECT request resume token round trip",
+         testConnectRequestResumeTokenRoundTrip},
+        {"CONNECT request rejects invalid resume token",
+         testConnectRequestRejectsInvalidResumeToken},
         {"JOIN_ROOM request round trip", testJoinRoomRequestRoundTrip},
         {"JOIN_ROOM request rejects zero", testJoinRoomRequestRejectsZero},
         {"JOIN_ROOM request rejects negative",
@@ -282,6 +345,8 @@ int main() {
         {"CONNECTED response round trip", testConnectedResponseRoundTrip},
         {"CONNECTED response rejects zero player ID",
          testConnectedResponseRejectsZeroPlayerId},
+        {"CONNECTED response resume fields round trip",
+         testConnectedResponseResumeFieldsRoundTrip},
         {"ROOM summary round trip", testRoomSummaryRoundTrip},
         {"ROOM summary rejects invalid counts", testRoomSummaryRejectsInvalidCounts},
         {"ERROR response round trip", testErrorResponseRoundTrip},
@@ -299,7 +364,13 @@ int main() {
         {"PLAYER_JOINED rejects invalid optional identifiers",
          testPlayerJoinedRejectsInvalidOptionalIdentifiers},
         {"PLAYER_DISCONNECTED payload", testPlayerDisconnectedPayload},
-        {"REMATCH payload", testRematchPayload}
+        {"REMATCH request allows omitted room ID",
+         testRematchRequestAllowsOmittedRoomId},
+        {"REMATCH request round trips room ID",
+         testRematchRequestRoundTripsRoomId},
+        {"REMATCH request rejects malformed room ID",
+         testRematchRequestRejectsMalformedRoomId},
+        {"REMATCH notification payload", testRematchPayload}
     };
 
     int passed = 0;

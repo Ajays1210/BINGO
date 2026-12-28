@@ -10,7 +10,11 @@
 #include <chrono>
 #include <csignal>
 #include <future>
+#include <filesystem>
+#include <fstream>
+#include <cstdlib>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 #include <string>
 
@@ -19,6 +23,58 @@ ClientConnection::ClientConnection()
           std::make_shared<bingo::network::TcpConnection>(ioContext)),
       signals(ioContext, SIGINT, SIGTERM) {
 }
+
+namespace {
+
+std::filesystem::path sessionFilePath() {
+#ifdef _WIN32
+    const char* base = std::getenv("APPDATA");
+    if (base == nullptr || *base == '\0') return {};
+    return std::filesystem::path(base) / "BINGO" / "session.txt";
+#else
+    const char* base = std::getenv("HOME");
+    if (base == nullptr || *base == '\0') return {};
+    return std::filesystem::path(base) / ".config" / "bingo" / "session.txt";
+#endif
+}
+
+std::string loadResumeToken(
+    const std::string& server, std::uint16_t port, const std::string& name
+) {
+    const auto path = sessionFilePath();
+    if (path.empty()) return {};
+    std::ifstream input(path);
+    std::string savedServer, savedName, token;
+    unsigned savedPort = 0;
+    if (!std::getline(input, savedServer) || !(input >> savedPort)) return {};
+    input.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
+    if (!std::getline(input, savedName) || !std::getline(input, token)) return {};
+    return savedServer == server && savedPort == port && savedName == name
+        ? token : std::string{};
+}
+
+void saveResumeToken(
+    const std::string& server, std::uint16_t port,
+    const std::string& name, const std::string& token
+) {
+    const auto path = sessionFilePath();
+    if (path.empty() || token.empty()) return;
+    std::error_code error;
+    std::filesystem::create_directories(path.parent_path(), error);
+    if (error) return;
+    {
+        std::ofstream output(path, std::ios::trunc);
+        if (!output) return;
+        output << server << '\n' << port << '\n' << name << '\n' << token << '\n';
+    }
+    std::filesystem::permissions(
+        path, std::filesystem::perms::owner_read |
+              std::filesystem::perms::owner_write,
+        std::filesystem::perm_options::replace, error
+    );
+}
+
+} // namespace
 
 ConnectionStartResult ClientConnection::start(
     int argc,
@@ -193,12 +249,18 @@ ConnectionStartResult ClientConnection::start(
 
     std::cout << "Connected to BINGO Server!\n";
 
+    const std::string resumeToken =
+        loadResumeToken(serverAddress, port, playerName);
+
     bingo::protocol::Message connectMessage;
 
     connectMessage.type = bingo::protocol::MessageType::CONNECT;
     connectMessage.requestId = 1;
     connectMessage.payload =
-        bingo::protocol::ConnectRequest{playerName}.toJson();
+        bingo::protocol::ConnectRequest{playerName,
+            resumeToken.empty() ? std::nullopt
+                                : std::optional<std::string>(resumeToken)
+        }.toJson();
 
     sendAsyncAndWait(tcpConnection, connectMessage);
 
@@ -227,14 +289,24 @@ ConnectionStartResult ClientConnection::start(
     }
 
     const std::uint64_t playerId = connected->playerId;
+    if (connected->resumeToken) {
+        saveResumeToken(
+            serverAddress, port, playerName, *connected->resumeToken
+        );
+    }
 
     std::cout << "\nSuccessfully connected to BINGO Server!\n";
+    if (connected->resumed) {
+        std::cout << "Previous game session restored.\n";
+    }
     std::cout << "Player ID: " << playerId << '\n';
 
     std::cout << "Player name: "
               << connected->playerName << '\n';
 
-    return {true, 0, playerId};
+    return {true, 0, playerId,
+            connected->resumeToken.value_or(std::string{}),
+            connected->resumed};
 }
 
 const std::shared_ptr<bingo::network::TcpConnection>&

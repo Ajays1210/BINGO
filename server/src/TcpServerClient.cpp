@@ -8,11 +8,28 @@
 #include <chrono>
 #include <cstdint>
 #include <memory>
+#include <random>
+#include <sstream>
+#include <iomanip>
 #include <mutex>
 #include <stdexcept>
 #include <string>
 
 namespace bingo::server {
+namespace {
+
+std::string createResumeToken() {
+    std::random_device random;
+    std::ostringstream token;
+    token << std::hex << std::setfill('0');
+    for (int i = 0; i < 8; ++i) {
+        token << std::setw(8) << random();
+    }
+    return token.str();
+}
+
+} // namespace
+
 
 void TcpServer::handleClient(
     std::shared_ptr<bingo::network::TcpConnection> client
@@ -137,7 +154,9 @@ void TcpServer::handleConnect(
         throw std::runtime_error("Server is shutting down");
     }
 
-    const std::uint64_t playerId = nextPlayerId.fetch_add(1);
+    std::uint64_t playerId = 0;
+    std::string resumeToken;
+    bool resumed = false;
     auto session = std::make_shared<ClientSession>();
     session->connection = context->connection;
     session->lastActive.store(
@@ -151,14 +170,44 @@ void TcpServer::handleConnect(
             throw std::runtime_error("Server is shutting down");
         }
 
-        players.emplace(playerId, playerName);
-        clientSessions.emplace(playerId, session);
-        playerContexts.emplace(playerId, context);
-        connectedPlayers = players.size();
+        bool resumeCandidate = false;
+        if (connectRequest->resumeToken) {
+            const auto tokenIt = resumeTokens.find(*connectRequest->resumeToken);
+            if (tokenIt != resumeTokens.end() &&
+                tokenIt->second.expiresAt > std::chrono::steady_clock::now()) {
+                playerId = tokenIt->second.playerId;
+                const auto playerIt = players.find(playerId);
+                if (playerIt == players.end() ||
+                    playerIt->second != playerName ||
+                    clientSessions.count(playerId) != 0) {
+                    throw std::runtime_error("Player session cannot be resumed");
+                }
+                resumeTokens.erase(tokenIt);
+                resumed = true;
+                resumeCandidate = true;
+            }
+        }
+        if (!resumeCandidate) {
+            playerId = nextPlayerId.fetch_add(1);
+            players.emplace(playerId, playerName);
+        }
+        disconnectedPlayers.erase(playerId);
+
+        do {
+            resumeToken = createResumeToken();
+        } while (resumeTokens.count(resumeToken) != 0);
+        clientSessions[playerId] = session;
+        playerContexts[playerId] = context;
+        resumeTokens.emplace(resumeToken, DisconnectedPlayer{
+            playerId, std::chrono::steady_clock::time_point::max()
+        });
+        connectedPlayers = clientSessions.size();
     }
 
     context->playerId = playerId;
     context->playerName = playerName;
+    context->resumeToken = resumeToken;
+    context->resumedSession = resumed;
     context->authenticated = true;
 
     context->handshakeTimer.cancel();
@@ -176,7 +225,10 @@ void TcpServer::handleConnect(
         playerId,
         playerName,
         "success",
-        "Connected to BINGO Server"
+        resumed ? "Reconnected to your previous BINGO session"
+                : "Connected to BINGO Server",
+        resumeToken,
+        resumed
     }.toJson();
 
     context->connection->asyncSendMessage(
@@ -194,6 +246,9 @@ void TcpServer::handleConnect(
                 "CONNECTED response sent to player ", context->playerId
             );
 
+            if (context->resumedSession) {
+                restoreResumedSession(context->playerId);
+            }
             readClientMessage(context);
         }
     );
@@ -223,4 +278,93 @@ void TcpServer::closeClient(
     cleanupClient(context);
 }
 
+void TcpServer::restoreResumedSession(std::uint64_t playerId) {
+    const LockedRoom room = lockRoomOf(playerId);
+    if (room.id == 0) return;
+
+    std::string playerName;
+    {
+        std::lock_guard<std::mutex> lock(playersMutex);
+        const auto playerIt = players.find(playerId);
+        if (playerIt == players.end()) return;
+        playerName = playerIt->second;
+    }
+
+    if (!room.state->game) {
+        bingo::protocol::Message joined;
+        joined.type = bingo::protocol::MessageType::ROOM_JOINED;
+        joined.payload = bingo::protocol::RoomSummaryResponse{
+            room.id, room.state->getPlayerCount(), Room::MAX_PLAYERS,
+            playerId, "success", "Reconnected to your previous room"
+        }.toJson();
+        sendToPlayer(playerId, joined);
+    } else {
+        const auto& game = *room.state->game;
+        const auto* board = game.getBoard(playerId);
+        if (board == nullptr) return;
+
+        std::vector<bingo::protocol::PlayerIdentity> identities;
+        for (const auto& player : room.state->getPlayers()) {
+            identities.push_back({player.playerId, player.playerName});
+        }
+        std::vector<std::vector<int>> rows;
+        for (const auto& row : *board) rows.emplace_back(row.begin(), row.end());
+        const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(
+            config.turnTimeout).count();
+
+        bingo::protocol::Message start;
+        start.type = bingo::protocol::MessageType::GAME_START;
+        start.payload = bingo::protocol::GameStartNotification{
+            playerId, game.getCurrentPlayerId(), std::move(identities),
+            std::move(rows), seconds, room.id
+        }.toJson();
+        sendToPlayer(playerId, start);
+
+        const auto& history = game.getNumberHistory();
+        if (!history.empty()) {
+            std::vector<std::vector<int>> stateBoard;
+            for (const auto& row : *board) {
+                stateBoard.emplace_back(row.begin(), row.end());
+            }
+            const auto caller = game.getCurrentPlayerId() == playerId
+                ? room.state->getPlayers()[0].playerId == playerId
+                    ? room.state->getPlayers()[1].playerId
+                    : room.state->getPlayers()[0].playerId
+                : game.getCurrentPlayerId();
+            bingo::protocol::Message state;
+            state.type = bingo::protocol::MessageType::GAME_STATE;
+            state.payload = bingo::protocol::GameStateNotification{
+                caller, history.back(), game.getCurrentPlayerId(),
+                game.getCompletedLines(playerId), game.isGameOver(),
+                std::move(stateBoard), history, room.id, playerId,
+                game.isTie(), game.getWinnerId()
+            }.toJson();
+            sendToPlayer(playerId, state);
+        }
+
+        if (game.isGameOver()) {
+            bingo::protocol::Message over;
+            over.type = bingo::protocol::MessageType::GAME_OVER;
+            over.payload = bingo::protocol::GameOverNotification{
+                game.isTie(), game.getWinnerId(), room.id, true
+            }.toJson();
+            sendToPlayer(playerId, over);
+        }
+    }
+
+    if (room.state->game && !room.state->game->isGameOver()) {
+        restartTurnClock(room, true);
+    }
+
+    for (const auto& other : room.state->getPlayers()) {
+        if (other.playerId == 0 || other.playerId == playerId) continue;
+        bingo::protocol::Message notice;
+        notice.type = bingo::protocol::MessageType::PLAYER_RECONNECTED;
+        notice.payload = bingo::protocol::PlayerJoinedNotification{
+            playerName, false, room.id, playerId
+        }.toJson();
+        sendToPlayer(other.playerId, notice);
+        break;
+    }
+}
 } // namespace bingo::server

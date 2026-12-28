@@ -254,6 +254,84 @@ void runConnectionCapacityTest() {
     }
 }
 
+void runReconnectGraceExpiryTest() {
+    boost::asio::io_context serverIo;
+    bingo::server::ServerConfig config;
+    config.tcpPort = 0;
+    config.reconnectGracePeriod = 200ms;
+    config.maintenanceInterval = 20ms;
+    bingo::server::TcpServer server(serverIo, config);
+
+    std::exception_ptr serverException;
+    std::promise<void> finishedPromise;
+    auto finished = finishedPromise.get_future();
+    std::thread serverThread([&] {
+        try { server.run(); }
+        catch (...) { serverException = std::current_exception(); }
+        finishedPromise.set_value();
+    });
+
+    try {
+        boost::asio::io_context clientIo;
+        TestConnection playerOne(clientIo);
+        TestConnection playerTwo(clientIo);
+        playerOne.connect("127.0.0.1", server.getPort());
+        playerTwo.connect("127.0.0.1", server.getPort());
+        playerOne.sendMessage(makeConnectRequest("ExpiryPlayerOne"));
+        playerTwo.sendMessage(makeConnectRequest("ExpiryPlayerTwo"));
+        require(playerOne.receiveMessage(3s).type == MessageType::CONNECTED,
+                "First expiry-test player failed to connect");
+        require(playerTwo.receiveMessage(3s).type == MessageType::CONNECTED,
+                "Second expiry-test player failed to connect");
+
+        Message create;
+        create.type = MessageType::CREATE_ROOM;
+        create.requestId = 10;
+        playerOne.sendMessage(create);
+        const Message created = playerOne.receiveMessage(3s);
+        require(created.type == MessageType::ROOM_CREATED,
+                "Expiry-test room creation failed");
+        const auto roomId = created.payload.at("room_id").get<std::uint64_t>();
+
+        Message join;
+        join.type = MessageType::JOIN_ROOM;
+        join.requestId = 20;
+        join.payload = {{"room_id", roomId}};
+        playerTwo.sendMessage(join);
+        require(playerTwo.receiveMessage(3s).type == MessageType::ROOM_JOINED,
+                "Expiry-test room joining failed");
+        require(playerTwo.receiveMessage(3s).type == MessageType::PLAYER_JOINED,
+                "Joining player did not receive its room notification");
+
+        playerOne.close();
+        require(
+            playerTwo.receiveMessage(3s).type == MessageType::PLAYER_CONNECTION_LOST,
+            "Opponent was not notified of the temporary disconnect"
+        );
+        const Message expired = playerTwo.receiveMessage(3s);
+        require(
+            expired.type == MessageType::PLAYER_DISCONNECTED,
+            "Expired session did not close the abandoned room"
+        );
+
+        Message createAgain;
+        createAgain.type = MessageType::CREATE_ROOM;
+        createAgain.requestId = 30;
+        playerTwo.sendMessage(createAgain);
+        require(
+            playerTwo.receiveMessage(3s).type == MessageType::ROOM_CREATED,
+            "Remaining player could not create a room after session expiry"
+        );
+
+        stopServer(server, finished, serverThread, serverException);
+        playerTwo.close();
+    }
+    catch (...) {
+        server.stop();
+        if (serverThread.joinable()) serverThread.join();
+        throw;
+    }
+}
 } // namespace
 
 int main() {
@@ -269,6 +347,9 @@ int main() {
 
         runConnectionCapacityTest();
         std::cout << "[PASS] Connection capacity and slot recovery\n";
+
+        runReconnectGraceExpiryTest();
+        std::cout << "[PASS] Reconnect grace expiry and abandoned room cleanup\n";
 
         std::cout << "\nAll server reliability tests passed.\n";
         return 0;

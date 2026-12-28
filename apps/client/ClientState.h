@@ -46,6 +46,8 @@ struct ClientMessageQueue {
     std::string inputError;
 
     std::uint64_t currentPlayerId = 0;
+    std::uint64_t currentRoomId = 0;
+    bool resumedRoom = false;
     std::uint64_t stateVersion = 0;
 
     // Set from GAME_START so that messages can use names.

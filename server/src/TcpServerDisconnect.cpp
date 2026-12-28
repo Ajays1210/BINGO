@@ -85,20 +85,57 @@ void TcpServer::cleanupClient(
     context->handshakeTimer.cancel();
 
     if (playerId != 0) {
-        releaseRoom(playerId, playerName, "disconnected from the game");
-
-        std::size_t remainingPlayers = 0;
+        bool retainedForReconnect = false;
+        std::size_t connectedPlayers = 0;
         {
             std::lock_guard<std::mutex> lock(playersMutex);
-            players.erase(playerId);
             clientSessions.erase(playerId);
             playerContexts.erase(playerId);
-            remainingPlayers = players.size();
+            disconnectedPlayers.insert(playerId);
+
+            const auto tokenIt = resumeTokens.find(context->resumeToken);
+            if (tokenIt != resumeTokens.end()) {
+                tokenIt->second.expiresAt =
+                    std::chrono::steady_clock::now() +
+                    config.reconnectGracePeriod;
+                retainedForReconnect = true;
+            }
+            connectedPlayers = clientSessions.size();
+        }
+
+        if (retainedForReconnect) {
+            const LockedRoom room = lockRoomOf(playerId);
+            if (room.id != 0) {
+                for (const auto& other : room.state->getPlayers()) {
+                    if (other.playerId == 0 || other.playerId == playerId) continue;
+                    bingo::protocol::Message notice;
+                    notice.type =
+                        bingo::protocol::MessageType::PLAYER_CONNECTION_LOST;
+                    notice.payload =
+                        bingo::protocol::PlayerDisconnectedNotification{
+                            playerName +
+                                " temporarily disconnected. Waiting for reconnection.",
+                            room.id,
+                            playerId,
+                            playerName
+                        }.toJson();
+                    sendToPlayer(other.playerId, notice);
+                    break;
+                }
+            }
+            bingo::logging::Logger::info(
+                "Player ", playerId,
+                " disconnected; session retained for reconnect grace period."
+            );
+        } else {
+            releaseRoom(playerId, playerName, "disconnected from the game");
+            std::lock_guard<std::mutex> lock(playersMutex);
+            players.erase(playerId);
+            disconnectedPlayers.erase(playerId);
         }
 
         bingo::logging::Logger::info(
-            "Player ", playerId,
-            " removed from registry; connected_players=", remainingPlayers
+            "Connected players after disconnect: ", connectedPlayers
         );
     }
 

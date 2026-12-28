@@ -44,6 +44,10 @@ int main() {
             "Unexpected waiting-room timeout"
         );
         expect(
+            config.reconnectGracePeriod == std::chrono::seconds(60),
+            "Unexpected reconnect grace period"
+        );
+        expect(
             config.maintenanceInterval == std::chrono::milliseconds(100),
             "Unexpected maintenance interval"
         );
@@ -112,6 +116,17 @@ int main() {
             rejected = true;
         }
         expect(rejected, "Zero waiting timeout was accepted");
+
+        config.waitingTimeout = std::chrono::minutes(30);
+        config.reconnectGracePeriod = std::chrono::milliseconds::zero();
+        rejected = false;
+        try {
+            config.validate();
+        }
+        catch (const std::invalid_argument&) {
+            rejected = true;
+        }
+        expect(rejected, "Zero reconnect grace period was accepted");
 
         std::cout << "[PASS] Server configuration defaults and validation\n";
         return EXIT_SUCCESS;

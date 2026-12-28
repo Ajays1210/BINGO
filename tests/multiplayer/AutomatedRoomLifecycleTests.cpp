@@ -51,8 +51,8 @@ void testJoinAndDisconnectRace() {
                 "Join/disconnect race did not return its correlated response first");
 
         if (joinResponse.type == MessageType::ROOM_JOINED) {
-            receive(joiner, MessageType::PLAYER_DISCONNECTED,
-                    "cleanup after successful join/disconnect race");
+            receive(joiner, MessageType::PLAYER_CONNECTION_LOST,
+                    "temporary disconnect after successful join/disconnect race");
         }
         else {
             try {
@@ -110,13 +110,19 @@ int main() try {
 
     b.close();
     const auto disconnected =
-        receive(a, MessageType::PLAYER_DISCONNECTED, "room disconnect");
+        receive(a, MessageType::PLAYER_CONNECTION_LOST, "temporary room disconnect");
     require(disconnected.payload.at("player_id").get<std::uint64_t>() == bid,
             "Wrong disconnected player");
 
-    // Cleanup releases the remaining player; it can create a fresh room.
-    room = createRoom(a, 40);
-    require(room != 0, "Room recreation failed");
+    // The remaining player keeps the room during the grace period.
+    auto duplicate = request(MessageType::CREATE_ROOM, 40);
+    a.sendMessage(duplicate);
+    require(receiveRequest(a, MessageType::ERROR_MESSAGE, 40,
+                           "retained room membership").type ==
+                MessageType::ERROR_MESSAGE,
+            "Disconnected room membership was released before expiry");
+    const auto replacementRoom = createRoom(c, 50);
+    require(replacementRoom != room, "A different player could not create a room");
 
     a.close();
     c.close();
@@ -135,11 +141,14 @@ int main() try {
     const auto firstRoom = createRoom(x, 10);
     joinRoom(y, firstRoom, 20);
     y.close();
-    receive(x, MessageType::PLAYER_DISCONNECTED, "repeat cleanup");
+    receive(x, MessageType::PLAYER_CONNECTION_LOST, "repeat temporary disconnect");
 
-    const auto secondRoom = createRoom(x, 30);
-    require(secondRoom != firstRoom,
-            "Repeated cleanup did not permit a new room");
+    auto repeatedDuplicate = request(MessageType::CREATE_ROOM, 30);
+    x.sendMessage(repeatedDuplicate);
+    require(receiveRequest(x, MessageType::ERROR_MESSAGE, 30,
+                           "retained room after repeated disconnect").type ==
+                MessageType::ERROR_MESSAGE,
+            "Repeated disconnect released the room before expiry");
 
     x.close();
     repeated.stop();

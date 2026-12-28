@@ -1,5 +1,7 @@
 #include "bingo/server/TcpServer.h"
 
+#include "bingo/logging/Logger.h"
+
 #include "bingo/network/TcpConnection.h"
 #include "bingo/protocol/Message.h"
 #include "bingo/protocol/Payloads.h"
@@ -109,6 +111,21 @@ void TcpServer::skipExpiredTurns() {
             continue;
         }
 
+        bool roomHasDisconnectedPlayer = false;
+        {
+            std::lock_guard<std::mutex> lock(playersMutex);
+            for (const auto& player : room.state->getPlayers()) {
+                if (player.playerId != 0 &&
+                    disconnectedPlayers.count(player.playerId) != 0) {
+                    roomHasDisconnectedPlayer = true;
+                    break;
+                }
+            }
+        }
+        if (roomHasDisconnectedPlayer) {
+            continue;
+        }
+
         std::vector<std::uint64_t> recipients;
         bingo::protocol::Message message;
         message.type = bingo::protocol::MessageType::TURN_SKIPPED;
@@ -174,6 +191,55 @@ void TcpServer::closeIdleClients() {
 
     for (const auto& context : idle) {
         closeClient(context, "idle timeout expired");
+    }
+}
+
+
+void TcpServer::expireDisconnectedPlayers() {
+    std::vector<std::uint64_t> expired;
+    const auto now = Clock::now();
+
+    {
+        std::lock_guard<std::mutex> lock(playersMutex);
+        for (auto it = resumeTokens.begin(); it != resumeTokens.end();) {
+            if (it->second.expiresAt <= now) {
+                expired.push_back(it->second.playerId);
+                it = resumeTokens.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+
+    for (const auto playerId : expired) {
+        std::string playerName;
+        {
+            std::lock_guard<std::mutex> lock(playersMutex);
+            const auto player = players.find(playerId);
+            if (player == players.end() || clientSessions.count(playerId) != 0) {
+                continue;
+            }
+            playerName = player->second;
+        }
+
+        releaseRoom(
+            playerId,
+            playerName,
+            "did not reconnect before the session expired"
+        );
+
+        {
+            std::lock_guard<std::mutex> lock(playersMutex);
+            if (clientSessions.count(playerId) == 0) {
+                players.erase(playerId);
+                playerContexts.erase(playerId);
+                disconnectedPlayers.erase(playerId);
+            }
+        }
+
+        bingo::logging::Logger::info(
+            "Expired disconnected player session: ", playerId
+        );
     }
 }
 

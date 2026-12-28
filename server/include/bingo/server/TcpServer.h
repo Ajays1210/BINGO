@@ -68,6 +68,8 @@ namespace bingo::server {
             std::string playerName;
             bool authenticated = false;
             bool cleanedUp = false;
+            std::string resumeToken;
+            bool resumedSession = false;
 
             ClientContext(
                 boost::asio::io_context& context,
@@ -124,6 +126,8 @@ namespace bingo::server {
         );
         void skipExpiredTurns();
         void closeIdleClients();
+        void expireDisconnectedPlayers();
+        void restoreResumedSession(std::uint64_t playerId);
 
         std::unordered_map<
             std::uint64_t,
@@ -131,6 +135,13 @@ namespace bingo::server {
         > playerContexts;
 
         std::unordered_map<std::uint64_t, std::string> players;
+        std::unordered_set<std::uint64_t> disconnectedPlayers;
+
+        struct DisconnectedPlayer {
+            std::uint64_t playerId = 0;
+            std::chrono::steady_clock::time_point expiresAt;
+        };
+        std::unordered_map<std::string, DisconnectedPlayer> resumeTokens;
 
         std::unordered_map<
             std::uint64_t,

@@ -269,7 +269,7 @@ networking layer is responsible for delivering those messages.
 
 ### Common Networking and Protocol
 
-The common components provide TCP connection handling, JSON message serialization and validation, and TCP message framing.
+The common components provide TCP connection handling, JSON message serialization and validation, and TCP message framing. The production `TcpConnection` reads each four-byte frame header and its declared body asynchronously; there is no second streaming decoder implementation. Frame parsing edge cases are tested through the production TCP connection, while `FrameTests` covers frame encoding.
 
 ### Server-Authoritative Gameplay
 
@@ -315,7 +315,8 @@ ctest --test-dir build --output-on-failure
 |---|---|
 | ProtocolTests | Message serialization and validation |
 | PayloadTests | Typed protocol payload parsing and validation |
-| FrameTests | TCP message framing |
+| FrameTests | TCP frame encoding validation |
+| TcpConnectionTests | Production TCP frame parsing, including partial and multiple frames and invalid lengths |
 | LobbyTests | Room create, join, ready and leave rules |
 | RoomExitTests | Leaving rooms and room lifecycle |
 | GameTests | Bingo game logic |

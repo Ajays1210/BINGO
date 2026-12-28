@@ -48,6 +48,7 @@ inline std::optional<std::uint64_t> readUnsigned(
 // Typed payloads keep protocol validation out of networking handlers.
 struct ConnectRequest {
     std::string playerName;
+    std::optional<std::string> resumeToken;
 
     static std::optional<ConnectRequest> fromJson(
         const nlohmann::json& payload
@@ -58,13 +59,28 @@ struct ConnectRequest {
             return std::nullopt;
         }
 
+        std::optional<std::string> token;
+        if (payload.contains("resume_token")) {
+            if (!payload.at("resume_token").is_string()) {
+                return std::nullopt;
+            }
+            const auto value = payload.at("resume_token").get<std::string>();
+            if (value.empty() || value.size() > 256) {
+                return std::nullopt;
+            }
+            token = value;
+        }
+
         return ConnectRequest{
-            payload.at("player_name").get<std::string>()
+            payload.at("player_name").get<std::string>(),
+            std::move(token)
         };
     }
 
     nlohmann::json toJson() const {
-        return {{"player_name", playerName}};
+        nlohmann::json payload = {{"player_name", playerName}};
+        if (resumeToken) payload["resume_token"] = *resumeToken;
+        return payload;
     }
 };
 
@@ -90,18 +106,32 @@ struct JoinRoomRequest {
 
 
 struct RematchRequest {
-    std::uint64_t roomId = 0;
+    std::optional<std::uint64_t> roomId;
 
     static std::optional<RematchRequest> fromJson(
         const nlohmann::json& payload
     ) {
-        const auto roomId = detail::readUnsigned(payload, "room_id");
-        if (!roomId || *roomId == 0) return std::nullopt;
-        return RematchRequest{*roomId};
+        if (!payload.is_object()) {
+            return std::nullopt;
+        }
+
+        std::optional<std::uint64_t> roomId;
+        if (payload.contains("room_id")) {
+            roomId = detail::readUnsigned(payload, "room_id");
+            if (!roomId || *roomId == 0) {
+                return std::nullopt;
+            }
+        }
+
+        return RematchRequest{roomId};
     }
 
     nlohmann::json toJson() const {
-        return {{"room_id", roomId}};
+        nlohmann::json payload = nlohmann::json::object();
+        if (roomId) {
+            payload["room_id"] = *roomId;
+        }
+        return payload;
     }
 };
 
@@ -150,6 +180,8 @@ struct ConnectedResponse {
     std::string playerName;
     std::string status;
     std::string message;
+    std::optional<std::string> resumeToken;
+    bool resumed = false;
 
     static std::optional<ConnectedResponse> fromJson(
         const nlohmann::json& payload
@@ -162,9 +194,30 @@ struct ConnectedResponse {
             return std::nullopt;
         }
 
+        std::optional<std::string> token;
+        if (payload.contains("resume_token")) {
+            if (!payload.at("resume_token").is_string()) {
+                return std::nullopt;
+            }
+            const auto value = payload.at("resume_token").get<std::string>();
+            if (value.empty() || value.size() > 256) {
+                return std::nullopt;
+            }
+            token = value;
+        }
+
+        if (payload.contains("resumed") &&
+            !payload.at("resumed").is_boolean()) {
+            return std::nullopt;
+        }
+
         return ConnectedResponse{
             *playerId,
-            payload.at("player_name").get<std::string>()
+            payload.at("player_name").get<std::string>(),
+            {},
+            {},
+            std::move(token),
+            payload.value("resumed", false)
         };
     }
 
@@ -175,6 +228,8 @@ struct ConnectedResponse {
         };
         if (!status.empty()) payload["status"] = status;
         if (!message.empty()) payload["message"] = message;
+        if (resumeToken) payload["resume_token"] = *resumeToken;
+        if (resumed) payload["resumed"] = true;
         return payload;
     }
 };
@@ -558,8 +613,15 @@ struct GameStartNotification {
             return std::nullopt;
         }
 
+        std::optional<std::uint64_t> roomId;
+        if (payload.contains("room_id")) {
+            roomId = detail::readUnsigned(payload, "room_id");
+            if (!roomId || *roomId == 0) return std::nullopt;
+        }
+
         return GameStartNotification{
-            *playerId, *current, std::move(players), *parsedBoard, seconds
+            *playerId, *current, std::move(players), *parsedBoard,
+            seconds, roomId
         };
     }
 

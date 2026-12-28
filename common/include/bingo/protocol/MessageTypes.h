@@ -21,6 +21,8 @@ namespace bingo::protocol {
         MAKE_MOVE,
         MOVE_RESULT,
         PLAYER_DISCONNECTED,
+        PLAYER_CONNECTION_LOST,
+        PLAYER_RECONNECTED,
         GAME_OVER,
         REMATCH,
         LEAVE_ROOM,

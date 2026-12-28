@@ -79,13 +79,13 @@ int main() try {
                     .get<std::vector<int>>();
                 require(histories.empty(), "Duplicate GAME_STATE for one move");
                 histories.push_back(std::move(history));
-            } else if (message.type == MessageType::PLAYER_DISCONNECTED) {
+            } else if (message.type == MessageType::PLAYER_CONNECTION_LOST) {
                 require(!gotDisconnect, "Duplicate disconnect notification");
                 require(message.payload.at("player_id").get<std::uint64_t>() ==
                             departingId,
-                        "Disconnect notification has wrong player ID");
+                        "Temporary disconnect notification has wrong player ID");
                 require(message.payload.at("room_id").get<std::uint64_t>() == room,
-                        "Disconnect notification has wrong room ID");
+                        "Temporary disconnect notification has wrong room ID");
                 gotDisconnect = true;
             } else {
                 throw std::runtime_error("Unexpected survivor notification");
@@ -120,14 +120,18 @@ int main() try {
         require(noGame.payload.contains("message"),
                 "Post-cleanup move rejection omitted its error");
 
-        // Cleanup releases the survivor’s membership; the same server can
-        // accept another client and create/join a fresh room.
+        // The old room remains reserved, but the server can still create a
+        // separate room for a new client.
         TcpConnection replacement(io);
         replacement.connect("127.0.0.1", server.port());
         connectPlayer(replacement, "Replacement", 3);
-        const auto newRoom = createRoom(survivor, 60);
-        joinRoom(replacement, newRoom, 70);
+        const auto newRoom = createRoom(replacement, 60);
         require(newRoom != room, "Server reused stale room state");
+        auto attemptJoin = request(MessageType::JOIN_ROOM, 70);
+        attemptJoin.payload = {{"room_id", newRoom}};
+        survivor.sendMessage(attemptJoin);
+        receiveRequest(survivor, MessageType::ERROR_MESSAGE, 70,
+                       "survivor remains in retained room");
         replacement.close();
         survivor.close();
         server.stop();

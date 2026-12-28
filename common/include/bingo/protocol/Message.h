@@ -13,7 +13,7 @@
 namespace bingo::protocol {
 
     struct Message {
-        static constexpr std::uint32_t CURRENT_VERSION = 1;
+        static constexpr std::uint32_t CURRENT_VERSION = 2;
         static constexpr std::size_t MAX_PLAYER_NAME_LENGTH = 20;
 
         std::uint32_t version = CURRENT_VERSION;
