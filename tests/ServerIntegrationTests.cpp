@@ -477,6 +477,18 @@ void runIntegrationTest() {
             "Opponent was not notified of the temporary disconnect"
         );
 
+        Message pausedMove = makeRequest(MessageType::MAKE_MOVE, 55);
+        pausedMove.payload = {{"number", 2}};
+        playerTwo.sendMessage(pausedMove);
+        const Message pausedResult = receiveExpected(
+            playerTwo, MessageType::ERROR_MESSAGE, "Paused game move"
+        );
+        require(
+            pausedResult.payload.value("message", std::string{}).find("paused") !=
+                std::string::npos,
+            "Server did not pause gameplay while the opponent was disconnected"
+        );
+
         TcpConnection resumedPlayerOne(clientIo);
         resumedPlayerOne.connect("127.0.0.1", port);
         Message resumeRequest = makeRequest(MessageType::CONNECT, 60);
