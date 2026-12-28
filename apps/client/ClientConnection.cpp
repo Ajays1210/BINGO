@@ -233,9 +233,7 @@ ConnectionStartResult ClientConnection::start(
     std::cout << "Player ID: " << playerId << '\n';
 
     std::cout << "Player name: "
-              << connectResponse.payload.at("player_name")
-                     .get<std::string>()
-              << '\n';
+              << connected->playerName << '\n';
 
     return {true, 0, playerId};
 }
