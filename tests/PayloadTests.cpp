@@ -40,7 +40,7 @@ bool testConnectRequestRejectsInvalidResumeToken() {
     return !ConnectRequest::fromJson({
         {"player_name", "Player One"},
         {"resume_token", 42}
-    }) || !ConnectRequest::fromJson({
+    }) && !ConnectRequest::fromJson({
         {"player_name", "Player One"},
         {"resume_token", ""}
     });
