@@ -5,6 +5,7 @@
 #include <string>
 
 using bingo::server::Lobby;
+using bingo::server::LobbyProtocolAdapter;
 using bingo::server::RoomPlayer;
 
 namespace {
