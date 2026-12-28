@@ -5,6 +5,7 @@
 #include <limits>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include <nlohmann/json.hpp>
 
@@ -302,6 +303,281 @@ struct MoveResultResponse {
 
     nlohmann::json toJson() const {
         return {{"called_number", calledNumber}};
+    }
+};
+
+
+struct PlayerIdentity {
+    std::uint64_t playerId = 0;
+    std::string playerName;
+};
+
+namespace detail {
+
+inline std::optional<int> readInt(
+    const nlohmann::json& object,
+    const char* key
+) {
+    if (!object.is_object() || !object.contains(key) ||
+        !object.at(key).is_number_integer()) {
+        return std::nullopt;
+    }
+
+    const auto& value = object.at(key);
+    if (value.is_number_unsigned()) {
+        const auto number = value.get<std::uint64_t>();
+        if (number > static_cast<std::uint64_t>(
+                         std::numeric_limits<int>::max())) {
+            return std::nullopt;
+        }
+        return static_cast<int>(number);
+    }
+
+    const auto number = value.get<std::int64_t>();
+    if (number < std::numeric_limits<int>::min() ||
+        number > std::numeric_limits<int>::max()) {
+        return std::nullopt;
+    }
+    return static_cast<int>(number);
+}
+
+inline std::optional<std::vector<std::vector<int>>> readBoard(
+    const nlohmann::json& value
+) {
+    if (!value.is_array() || value.size() != 5) {
+        return std::nullopt;
+    }
+
+    std::vector<std::vector<int>> board;
+    board.reserve(5);
+    for (const auto& row : value) {
+        if (!row.is_array() || row.size() != 5) {
+            return std::nullopt;
+        }
+
+        std::vector<int> parsedRow;
+        parsedRow.reserve(5);
+        for (const auto& cell : row) {
+            if (!cell.is_number_integer()) {
+                return std::nullopt;
+            }
+
+            int number = 0;
+            if (cell.is_number_unsigned()) {
+                const auto raw = cell.get<std::uint64_t>();
+                if (raw > 25) return std::nullopt;
+                number = static_cast<int>(raw);
+            } else {
+                const auto raw = cell.get<std::int64_t>();
+                if (raw < 1 || raw > 25) return std::nullopt;
+                number = static_cast<int>(raw);
+            }
+            parsedRow.push_back(number);
+        }
+        board.push_back(std::move(parsedRow));
+    }
+    return board;
+}
+
+inline nlohmann::json boardToJson(
+    const std::vector<std::vector<int>>& board
+) {
+    return board;
+}
+
+} // namespace detail
+
+struct GameStartNotification {
+    std::uint64_t playerId = 0;
+    std::uint64_t currentPlayerId = 0;
+    std::vector<PlayerIdentity> players;
+    std::vector<std::vector<int>> board;
+    std::optional<int> turnSeconds;
+
+    static std::optional<GameStartNotification> fromJson(
+        const nlohmann::json& payload
+    ) {
+        const auto playerId = detail::readUnsigned(payload, "player_id");
+        const auto current = detail::readUnsigned(payload, "current_player_id");
+        const auto parsedBoard = payload.is_object() &&
+            payload.contains("board")
+                ? detail::readBoard(payload.at("board"))
+                : std::nullopt;
+
+        if (!playerId || *playerId == 0 || !current || *current == 0 ||
+            !parsedBoard || !payload.contains("players") ||
+            !payload.at("players").is_array() ||
+            payload.at("players").size() != 2) {
+            return std::nullopt;
+        }
+
+        std::vector<PlayerIdentity> players;
+        for (const auto& item : payload.at("players")) {
+            const auto id = detail::readUnsigned(item, "player_id");
+            if (!id || *id == 0 || !item.contains("player_name") ||
+                !item.at("player_name").is_string()) {
+                return std::nullopt;
+            }
+            players.push_back({
+                *id,
+                item.at("player_name").get<std::string>()
+            });
+        }
+
+        if (payload.contains("turn_seconds") &&
+            !payload.at("turn_seconds").is_number_integer()) {
+            return std::nullopt;
+        }
+
+        std::optional<int> seconds;
+        if (payload.contains("turn_seconds")) {
+            seconds = detail::readInt(payload, "turn_seconds");
+            if (!seconds || *seconds <= 0) return std::nullopt;
+        }
+
+        return GameStartNotification{
+            *playerId, *current, std::move(players), *parsedBoard, seconds
+        };
+    }
+
+    nlohmann::json boardJson() const {
+        return detail::boardToJson(board);
+    }
+};
+
+struct TurnSkippedNotification {
+    std::uint64_t nextPlayerId = 0;
+
+    static std::optional<TurnSkippedNotification> fromJson(
+        const nlohmann::json& payload
+    ) {
+        const auto next = detail::readUnsigned(payload, "next_player_id");
+        if (!next || *next == 0) return std::nullopt;
+        return TurnSkippedNotification{*next};
+    }
+};
+
+struct GameStateNotification {
+    std::uint64_t callerPlayerId = 0;
+    int calledNumber = 0;
+    std::uint64_t nextPlayerId = 0;
+    std::size_t completedLines = 0;
+    bool gameOver = false;
+    std::vector<std::vector<int>> board;
+    std::vector<int> numberHistory;
+
+    static std::optional<GameStateNotification> fromJson(
+        const nlohmann::json& payload
+    ) {
+        const auto caller = detail::readUnsigned(payload, "caller_player_id");
+        const auto called = detail::readInt(payload, "called_number");
+        const auto next = detail::readUnsigned(payload, "next_player_id");
+        const auto lines = detail::readUnsigned(payload, "completed_lines");
+        const auto board = payload.is_object() && payload.contains("board")
+            ? detail::readBoard(payload.at("board"))
+            : std::nullopt;
+
+        if (!caller || *caller == 0 || !called || *called < 1 || *called > 25 ||
+            !next || *next == 0 || !lines || *lines > 5 || !board ||
+            !payload.contains("game_over") ||
+            !payload.at("game_over").is_boolean() ||
+            !payload.contains("number_history") ||
+            !payload.at("number_history").is_array()) {
+            return std::nullopt;
+        }
+
+        std::vector<int> history;
+        for (const auto& item : payload.at("number_history")) {
+            if (!item.is_number_integer()) return std::nullopt;
+            int number = 0;
+            if (item.is_number_unsigned()) {
+                const auto raw = item.get<std::uint64_t>();
+                if (raw < 1 || raw > 25) return std::nullopt;
+                number = static_cast<int>(raw);
+            } else {
+                const auto raw = item.get<std::int64_t>();
+                if (raw < 1 || raw > 25) return std::nullopt;
+                number = static_cast<int>(raw);
+            }
+            history.push_back(number);
+        }
+
+        return GameStateNotification{
+            *caller, *called, *next,
+            static_cast<std::size_t>(*lines),
+            payload.at("game_over").get<bool>(),
+            *board, std::move(history)
+        };
+    }
+
+    nlohmann::json boardJson() const {
+        return detail::boardToJson(board);
+    }
+
+    nlohmann::json historyJson() const {
+        return numberHistory;
+    }
+};
+
+struct GameOverNotification {
+    bool tie = false;
+    std::optional<std::uint64_t> winnerId;
+
+    static std::optional<GameOverNotification> fromJson(
+        const nlohmann::json& payload
+    ) {
+        if (!payload.is_object() || !payload.contains("tie") ||
+            !payload.at("tie").is_boolean() ||
+            !payload.contains("winner_id")) {
+            return std::nullopt;
+        }
+
+        std::optional<std::uint64_t> winner;
+        if (!payload.at("winner_id").is_null()) {
+            winner = detail::readUnsigned(payload, "winner_id");
+            if (!winner || *winner == 0) return std::nullopt;
+        }
+
+        const bool tie = payload.at("tie").get<bool>();
+        if (tie == winner.has_value()) return std::nullopt;
+
+        return GameOverNotification{tie, winner};
+    }
+};
+
+struct PlayerDisconnectedNotification {
+    std::optional<std::string> message;
+
+    static std::optional<PlayerDisconnectedNotification> fromJson(
+        const nlohmann::json& payload
+    ) {
+        if (!payload.is_object()) return std::nullopt;
+        if (payload.contains("message") &&
+            !payload.at("message").is_string()) {
+            return std::nullopt;
+        }
+
+        std::optional<std::string> text;
+        if (payload.contains("message")) {
+            text = payload.at("message").get<std::string>();
+        }
+        return PlayerDisconnectedNotification{std::move(text)};
+    }
+};
+
+struct RematchNotification {
+    std::string status;
+
+    static std::optional<RematchNotification> fromJson(
+        const nlohmann::json& payload
+    ) {
+        if (!payload.is_object() || !payload.contains("status") ||
+            !payload.at("status").is_string()) {
+            return std::nullopt;
+        }
+        return RematchNotification{
+            payload.at("status").get<std::string>()
+        };
     }
 };
 
