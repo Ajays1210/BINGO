@@ -128,10 +128,10 @@ void TcpServer::skipExpiredTurns() {
 
             message.payload =
                 bingo::protocol::TurnSkippedNotification{
-                    game->getCurrentPlayerId()
+                    game->getCurrentPlayerId(),
+                    room.id,
+                    playerId
                 }.toJson();
-            message.payload["room_id"] = room.id;
-            message.payload["skipped_player_id"] = playerId;
 
             for (const auto& player : game->getPlayers()) {
                 recipients.push_back(player.playerId);
