@@ -97,9 +97,8 @@ RematchWorkflowResult runRematchWorkflow(ClientSession& session) {
 
             rematchRequest.requestId = requestId++;
 
-            rematchRequest.payload = {
-                {"room_id", currentRoomId}
-            };
+            rematchRequest.payload =
+                bingo::protocol::RematchRequest{currentRoomId}.toJson();
 
             sendAsyncAndWait(connection, rematchRequest);
 
