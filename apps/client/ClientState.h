@@ -10,6 +10,23 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <utility>
+
+enum class ClientPhase {
+    Connected,
+    InRoom,
+    Playing,
+    GameOverPendingNotification,
+    GameOver,
+    OpponentDisconnected,
+    Stopped
+};
+
+enum class ClientInputPhase {
+    Disabled,
+    Available,
+    MovePending
+};
 
 struct ClientMessageQueue {
     std::deque<bingo::protocol::Message> messages;
@@ -18,13 +35,8 @@ struct ClientMessageQueue {
     std::mutex mutex;
     std::condition_variable condition;
 
-    bool gameStarted = false;
-    bool gameOver = false;
-    bool gameOverMessageReceived = false;
-    bool opponentDisconnected = false;
-    bool stopped = false;
-    bool movePending = false;
-    bool inputAvailable = false;
+    ClientPhase phase = ClientPhase::Connected;
+    ClientInputPhase inputPhase = ClientInputPhase::Disabled;
 
     // Counts readers currently inside TerminalInput::readLine. While nonzero,
     // that reader owns notification display and prompt redraw.
@@ -40,16 +52,96 @@ struct ClientMessageQueue {
     std::uint64_t ownPlayerId = 0;
     std::map<std::uint64_t, std::string> playerNames;
 
-    // Clears the per-game flags. The caller must hold mutex.
-    // opponentDisconnected is left for the caller to acknowledge.
-    void resetGame() {
-        gameStarted = false;
-        gameOver = false;
-        gameOverMessageReceived = false;
-        movePending = false;
-        inputAvailable = false;
+    bool isGameStarted() const {
+        return phase == ClientPhase::Playing ||
+               phase == ClientPhase::GameOverPendingNotification ||
+               phase == ClientPhase::GameOver;
+    }
+
+    bool isGameOver() const {
+        return phase == ClientPhase::GameOverPendingNotification ||
+               phase == ClientPhase::GameOver;
+    }
+
+    bool isGameOverMessageReceived() const {
+        return phase == ClientPhase::GameOver;
+    }
+
+    bool isOpponentDisconnected() const {
+        return phase == ClientPhase::OpponentDisconnected;
+    }
+
+    bool isStopped() const {
+        return phase == ClientPhase::Stopped;
+    }
+
+    bool isMovePending() const {
+        return inputPhase == ClientInputPhase::MovePending;
+    }
+
+    bool hasInputAvailable() const {
+        return inputPhase == ClientInputPhase::Available;
+    }
+
+    void setPhase(ClientPhase nextPhase) {
+        phase = nextPhase;
+    }
+
+    void startGame() {
+        phase = ClientPhase::Playing;
+        inputPhase = ClientInputPhase::Disabled;
         inputValue.clear();
         inputError.clear();
+    }
+
+    void setGameOverPendingNotification(bool gameOver) {
+        phase = gameOver
+            ? ClientPhase::GameOverPendingNotification
+            : ClientPhase::Playing;
+    }
+
+    void setGameOverNotificationReceived() {
+        phase = ClientPhase::GameOver;
+    }
+
+    void stop() {
+        phase = ClientPhase::Stopped;
+        inputPhase = ClientInputPhase::Disabled;
+        inputValue.clear();
+    }
+
+    void publishInput(std::string value) {
+        inputValue = std::move(value);
+        inputPhase = ClientInputPhase::Available;
+    }
+
+    void clearInput() {
+        inputPhase = ClientInputPhase::Disabled;
+        inputValue.clear();
+    }
+
+    void markMovePending() {
+        inputPhase = ClientInputPhase::MovePending;
+    }
+
+    void clearMovePending() {
+        if (inputPhase == ClientInputPhase::MovePending) {
+            inputPhase = ClientInputPhase::Disabled;
+        }
+    }
+
+    // Clears the per-game state while retaining room membership.
+    void resetGame() {
+        phase = ClientPhase::InRoom;
+        inputPhase = ClientInputPhase::Disabled;
+        inputValue.clear();
+        inputError.clear();
+    }
+
+    // A disconnected opponent ends the room as well as the game.
+    void acknowledgeOpponentDisconnect() {
+        resetGame();
+        phase = ClientPhase::Connected;
     }
 };
 
