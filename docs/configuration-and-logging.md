@@ -15,7 +15,7 @@ Runtime defaults are defined in
 | `turnTimeout` | 60 seconds | Time allowed for a player's turn |
 | `idleTimeout` | 10 minutes | Maximum idle period for an authenticated client |
 | `waitingTimeout` | 30 minutes | Maximum idle period for a player waiting in a room |
-| `reconnectGracePeriod` | 60 seconds | Planned window for reclaiming a disconnected in-memory session |
+| `reconnectGracePeriod` | 60 seconds | Grace period during which a disconnected player can resume their in-memory room/game session |
 | `maintenanceInterval` | 100 milliseconds | Frequency of timeout and turn maintenance checks |
 
 The command line supports an optional TCP port and retains the original
@@ -66,3 +66,9 @@ synchronization.
   timeout values, including the reconnect grace period.
 - `LoggerTests` verifies timestamps, severity labels, and atomic output from
   concurrent logging threads.
+
+## Reconnecting to a previous session
+
+The server issues an opaque resume token during the CONNECTED handshake. The client stores the token in its per-user configuration directory and reuses it when launched again with the same player name, server address, and port. On a successful resume, the server rotates the token, restores the original player ID and room/game state, and restarts the turn clock. The game is paused while a room member is disconnected; moves and turn-timeout skips are withheld until the player returns. If the token expires, the old room is cleaned up and the client can connect as a fresh player.
+
+On Linux the token file is stored at `~/.config/bingo/session.txt`; on Windows it is stored under `%APPDATA%\\BINGO\\session.txt`. The client restricts file permissions to the current user where the platform supports it. Treat this file as a credential: anyone who obtains the token may attempt to resume that player session. Tokens are never written to server logs.
