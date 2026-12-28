@@ -1,27 +1,45 @@
 #include "bingo/server/TcpServer.h"
 
+#include "bingo/logging/Logger.h"
 #include "bingo/network/TcpConnection.h"
 
-#include <iostream>
 #include <stdexcept>
 #include <utility>
 #include <vector>
 
 namespace bingo::server {
+namespace {
+
+ServerConfig configForPort(std::uint16_t port) {
+    ServerConfig config;
+    config.tcpPort = port;
+    return config;
+}
+
+} // namespace
 
 TcpServer::TcpServer(
     boost::asio::io_context& context,
     std::uint16_t port
 )
-    : ioContext(context),
+    : TcpServer(context, configForPort(port)) {
+}
+
+TcpServer::TcpServer(
+    boost::asio::io_context& context,
+    ServerConfig serverConfig
+)
+    : config(std::move(serverConfig)),
+      ioContext(context),
       acceptor(
           context,
           boost::asio::ip::tcp::endpoint(
               boost::asio::ip::tcp::v4(),
-              port
+              config.tcpPort
           )
       ),
       maintenanceTimer(context) {
+    config.validate();
 }
 
 std::uint16_t TcpServer::getPort() const {
@@ -41,9 +59,9 @@ void TcpServer::setTimeouts(
         );
     }
 
-    turnTimeout = turn;
-    idleTimeout = idle;
-    waitingTimeout = waiting;
+    config.turnTimeout = turn;
+    config.idleTimeout = idle;
+    config.waitingTimeout = waiting;
 }
 
 void TcpServer::run() {
@@ -51,22 +69,16 @@ void TcpServer::run() {
         return;
     }
 
-    const auto port = acceptor.local_endpoint().port();
-    {
-        std::lock_guard<std::mutex> lock(outputMutex);
-        std::cout << "BINGO Server is listening on port "
-                  << port << '\n';
-    }
+    bingo::logging::Logger::info(
+        "BINGO server listening on TCP port ",
+        acceptor.local_endpoint().port()
+    );
 
     acceptNext();
     scheduleMaintenance();
-
     ioContext.run();
 
-    {
-        std::lock_guard<std::mutex> lock(outputMutex);
-        std::cout << "Server event loop stopped.\n";
-    }
+    bingo::logging::Logger::info("Server event loop stopped.");
 }
 
 void TcpServer::acceptNext() {
@@ -91,16 +103,17 @@ void TcpServer::acceptNext() {
                         );
                 }
                 catch (const std::exception& exception) {
-                    std::lock_guard<std::mutex> lock(outputMutex);
-                    std::cerr << "Failed to configure accepted socket: "
-                              << exception.what() << '\n';
+                    bingo::logging::Logger::error(
+                        "Failed to configure accepted socket: ",
+                        exception.what()
+                    );
                 }
 
                 if (connection) {
                     bool accepted = false;
                     {
                         std::lock_guard<std::mutex> lock(activeConnectionsMutex);
-                        if (activeConnections.size() < MAX_CONNECTIONS &&
+                        if (activeConnections.size() < config.maxConnections &&
                             !stopping.load()) {
                             activeConnections.insert(connection);
                             accepted = true;
@@ -108,20 +121,23 @@ void TcpServer::acceptNext() {
                     }
 
                     if (accepted) {
-                        {
-                            std::lock_guard<std::mutex> lock(outputMutex);
-                            std::cout << "\nNew client connection accepted.\n";
-                        }
+                        bingo::logging::Logger::info(
+                            "New client connection accepted."
+                        );
                         handleClient(std::move(connection));
                     }
                     else {
+                        bingo::logging::Logger::warning(
+                            "Connection rejected: server capacity reached."
+                        );
                         connection->asyncClose();
                     }
                 }
             }
             else if (error != boost::asio::error::operation_aborted) {
-                std::lock_guard<std::mutex> lock(outputMutex);
-                std::cerr << "Accept error: " << error.message() << '\n';
+                bingo::logging::Logger::error(
+                    "Accept error: ", error.message()
+                );
             }
 
             acceptNext();
@@ -134,7 +150,7 @@ void TcpServer::scheduleMaintenance() {
         return;
     }
 
-    maintenanceTimer.expires_after(std::chrono::milliseconds(100));
+    maintenanceTimer.expires_after(config.maintenanceInterval);
     maintenanceTimer.async_wait(
         [this](const boost::system::error_code& error) {
             if (error || stopping.load()) {
@@ -146,8 +162,9 @@ void TcpServer::scheduleMaintenance() {
                 closeIdleClients();
             }
             catch (const std::exception& exception) {
-                std::lock_guard<std::mutex> lock(outputMutex);
-                std::cerr << "Timer error: " << exception.what() << '\n';
+                bingo::logging::Logger::error(
+                    "Server maintenance error: ", exception.what()
+                );
             }
 
             scheduleMaintenance();
@@ -182,8 +199,7 @@ void TcpServer::stop() {
             }
         }
 
-        std::lock_guard<std::mutex> lock(outputMutex);
-        std::cout << "\nShutting down BINGO Server...\n";
+        bingo::logging::Logger::info("Shutting down BINGO server.");
     });
 }
 
