@@ -1,7 +1,7 @@
 #ifndef BINGO_LOBBY_H
 #define BINGO_LOBBY_H
 
-#include "bingo/server/RoomState.h"
+#include "bingo/server/Room.h"
 
 #include <cstdint>
 #include <memory>
@@ -16,7 +16,7 @@ namespace bingo::server {
     class Lobby {
     public:
         using Rooms =
-            std::unordered_map<std::uint64_t, std::shared_ptr<RoomState>>;
+            std::unordered_map<std::uint64_t, std::shared_ptr<Room>>;
 
         // Returns the new room's ID, or nothing if the player is invalid or
         // already in a room.
