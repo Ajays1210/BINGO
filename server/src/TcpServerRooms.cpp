@@ -2,6 +2,7 @@
 
 #include "bingo/network/TcpConnection.h"
 #include "bingo/protocol/Message.h"
+#include "bingo/protocol/Payloads.h"
 
 #include <exception>
 #include <iostream>
@@ -125,11 +126,12 @@ void TcpServer::skipExpiredTurns() {
             game->skipTurn();
             room.state->turnDeadline = Clock::now() + turnTimeout;
 
-            message.payload = {
-                {"room_id", room.id},
-                {"skipped_player_id", playerId},
-                {"next_player_id", game->getCurrentPlayerId()}
-            };
+            message.payload =
+                bingo::protocol::TurnSkippedNotification{
+                    game->getCurrentPlayerId()
+                }.toJson();
+            message.payload["room_id"] = room.id;
+            message.payload["skipped_player_id"] = playerId;
 
             for (const auto& player : game->getPlayers()) {
                 recipients.push_back(player.playerId);
