@@ -56,6 +56,7 @@ int main() try {
         startA.payload.at("player_id").get<std::uint64_t>();
     const auto playerB =
         startB.payload.at("player_id").get<std::uint64_t>();
+    require(playerA != playerB, "Players received the same player ID");
 
     bool ended = false;
 
