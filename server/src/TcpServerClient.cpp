@@ -2,6 +2,7 @@
 
 #include "bingo/network/TcpConnection.h"
 #include "bingo/protocol/Message.h"
+#include "bingo/protocol/Payloads.h"
 
 #include <chrono>
 #include <cstddef>
@@ -37,12 +38,14 @@ void TcpServer::handleClient(
             );
         }
 
-        if (!message.payload.contains("player_name") ||
-            !message.payload["player_name"].is_string()) {
+        const auto connectRequest =
+            bingo::protocol::ConnectRequest::fromJson(message.payload);
+
+        if (!connectRequest) {
             throw std::runtime_error("Invalid player name");
         }
 
-        playerName = message.payload["player_name"].get<std::string>();
+        playerName = connectRequest->playerName;
 
         if (playerName.empty()) {
             throw std::runtime_error("Player name cannot be empty");
