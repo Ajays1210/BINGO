@@ -43,7 +43,7 @@ void TcpServer::handleRematch(
     const bool notifiedOpponent = std::any_of(
         result.outgoingMessages.begin(),
         result.outgoingMessages.end(),
-        [playerId](const Lobby::OutgoingMessage& outgoing) {
+        [playerId](const LobbyProtocolAdapter::OutgoingMessage& outgoing) {
             return outgoing.recipientId != playerId &&
                    outgoing.message.type ==
                        bingo::protocol::MessageType::REMATCH;
