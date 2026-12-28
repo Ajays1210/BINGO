@@ -45,6 +45,7 @@ namespace bingo::network {
         std::deque<PendingWrite> writeQueue;
         bool writeActive = false;
         bool writeTimedOut = false;
+        std::uint64_t writeGeneration = 0;
 
         void startWrite();
         void operationFinished();
