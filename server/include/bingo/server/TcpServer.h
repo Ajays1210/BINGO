@@ -193,7 +193,7 @@ namespace bingo::server {
         );
 
         std::uint16_t getPort() const;
-        // Call before run().
+        // Call before run(); all timeout values must be positive.
         void setTimeouts(
             std::chrono::milliseconds turn,
             std::chrono::milliseconds idle,
