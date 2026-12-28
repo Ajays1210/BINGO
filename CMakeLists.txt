@@ -131,6 +131,19 @@ target_link_libraries(bingo_frame_tests PRIVATE
         bingo_protocol
 )
 
+# Typed protocol payload tests
+add_executable(bingo_payload_tests
+        tests/PayloadTests.cpp
+)
+
+target_link_libraries(bingo_payload_tests PRIVATE
+        bingo_protocol
+)
+
+add_test(NAME PayloadTests
+        COMMAND bingo_payload_tests
+)
+
 # Lobby tests
 add_executable(bingo_lobby_tests
         tests/LobbyTests.cpp
@@ -405,6 +418,7 @@ set_project_options(bingo_client)
 
 set_project_options(bingo_protocol_tests)
 set_project_options(bingo_frame_tests)
+set_project_options(bingo_payload_tests)
 set_project_options(bingo_lobby_tests)
 set_project_options(bingo_game_tests)
 set_project_options(bingo_randomized_game_tests)
