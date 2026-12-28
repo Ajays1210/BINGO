@@ -644,7 +644,7 @@ struct GameStateNotification {
     }
 
     nlohmann::json toJson() const {
-        return {
+        nlohmann::json payload = {
             {"caller_player_id", callerPlayerId},
             {"called_number", calledNumber},
             {"next_player_id", nextPlayerId},
@@ -654,11 +654,8 @@ struct GameStateNotification {
             {"number_history", historyJson()},
             {"tie", tie},
             {"winner_id", winnerId ? nlohmann::json(*winnerId)
-                                    : nlohmann::json(nullptr)},
-            {"game_over", gameOver}
+                                    : nlohmann::json(nullptr)}
         };
-        if (roomId) payload["room_id"] = *roomId;
-        return payload;
         if (roomId) payload["room_id"] = *roomId;
         if (playerId) payload["player_id"] = *playerId;
         return payload;
@@ -693,11 +690,14 @@ struct GameOverNotification {
     }
 
     nlohmann::json toJson() const {
-        return {
+        nlohmann::json payload = {
             {"tie", tie},
             {"winner_id", winnerId ? nlohmann::json(*winnerId)
-                                    : nlohmann::json(nullptr)}
+                                    : nlohmann::json(nullptr)},
+            {"game_over", gameOver}
         };
+        if (roomId) payload["room_id"] = *roomId;
+        return payload;
     }
 };
 
