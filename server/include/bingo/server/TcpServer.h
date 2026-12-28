@@ -69,6 +69,7 @@ namespace bingo::server {
             bool authenticated = false;
             bool cleanedUp = false;
             std::string resumeToken;
+            bool resumedSession = false;
 
             ClientContext(
                 boost::asio::io_context& context,
