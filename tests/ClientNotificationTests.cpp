@@ -58,6 +58,46 @@ void pushNotification(ClientMessageQueue& queue, std::string value) {
 } // namespace
 
 int main() try {
+    ClientMessageQueue lifecycle;
+    require(!lifecycle.isGameStarted() && !lifecycle.isGameOver() &&
+                !lifecycle.isStopped(),
+            "Initial client lifecycle state is invalid");
+
+    lifecycle.setPhase(ClientPhase::InRoom);
+    lifecycle.startGame();
+    require(lifecycle.isGameStarted() && !lifecycle.isGameOver(),
+            "GAME_START did not enter the playing state");
+
+    lifecycle.setGameOverPendingNotification(true);
+    require(lifecycle.isGameOver() &&
+                !lifecycle.isGameOverMessageReceived(),
+            "GAME_STATE did not enter the pending game-over state");
+
+    lifecycle.setGameOverNotificationReceived();
+    require(lifecycle.isGameOverMessageReceived(),
+            "GAME_OVER notification was not recorded");
+
+    lifecycle.publishInput("7");
+    require(lifecycle.hasInputAvailable(),
+            "Published keyboard input was not made available");
+    lifecycle.markMovePending();
+    require(lifecycle.isMovePending() &&
+                !lifecycle.hasInputAvailable(),
+            "Move reservation did not update the input state");
+    lifecycle.clearMovePending();
+
+    lifecycle.setPhase(ClientPhase::OpponentDisconnected);
+    require(lifecycle.isOpponentDisconnected(),
+            "Opponent disconnect state was not recorded");
+    lifecycle.acknowledgeOpponentDisconnect();
+    require(!lifecycle.isOpponentDisconnected() &&
+                !lifecycle.isGameStarted(),
+            "Opponent disconnect acknowledgement did not reset the room");
+
+    lifecycle.stop();
+    require(lifecycle.isStopped(),
+            "Client stop did not enter the stopped state");
+
     ClientMessageQueue queue;
     std::ostringstream captured;
     CoutRedirect redirect(captured);
