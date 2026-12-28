@@ -1,5 +1,5 @@
 #include "../TestReceive.h"
-#include "bingo/network/TcpConnection.h"
+#include "../TestTcpConnection.h"
 #include "bingo/protocol/Message.h"
 #include "bingo/server/TcpServer.h"
 
@@ -19,7 +19,7 @@
 
 namespace {
 
-using bingo::network::TcpConnection;
+using ::TestTcpConnection;
 using bingo::protocol::Message;
 using bingo::protocol::MessageType;
 
