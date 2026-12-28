@@ -454,7 +454,7 @@ struct GameStartNotification {
             return std::nullopt;
         }
 
-        std::optional<int> seconds;
+        std::optional<std::int64_t> seconds;
         if (payload.contains("turn_seconds")) {
             seconds = detail::readInt64(payload, "turn_seconds");
             if (!seconds || *seconds <= 0) return std::nullopt;
