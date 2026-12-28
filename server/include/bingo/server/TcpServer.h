@@ -113,8 +113,10 @@ namespace bingo::server {
         std::chrono::milliseconds idleTimeout{std::chrono::minutes(10)};
         std::chrono::milliseconds waitingTimeout{std::chrono::minutes(30)};
 
-        // Locks the player's room; id is 0 if the player is not in one.
+        // Room lock must be acquired before roomMembershipMutex. Both helpers
+        // revalidate the room after acquiring its lock.
         LockedRoom lockRoomOf(std::uint64_t playerId);
+        LockedRoom lockRoomById(std::uint64_t roomId);
         // The caller must hold the room's mutex.
         void restartTurnClock(const LockedRoom& room, bool running);
         void runTimers();
