@@ -446,11 +446,14 @@ Lobby::HandleResult Lobby::handle(
     }
 
     if (request.type == bingo::protocol::MessageType::REMATCH) {
-        const auto rematchRequest =
-            bingo::protocol::RematchRequest::fromJson(request.payload);
-        if (!rematchRequest || rematchRequest->roomId != state->getRoomId()) {
-            appendError("Invalid rematch room");
-            return result;
+        if (request.payload.contains("room_id")) {
+            const auto rematchRequest =
+                bingo::protocol::RematchRequest::fromJson(request.payload);
+            if (!rematchRequest ||
+                rematchRequest->roomId != state->getRoomId()) {
+                appendError("Invalid rematch room");
+                return result;
+            }
         }
 
         const RematchStatus status = requestRematch(playerId);
