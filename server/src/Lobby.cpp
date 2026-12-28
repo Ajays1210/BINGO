@@ -91,4 +91,54 @@ Lobby::RematchStatus Lobby::requestRematch(std::uint64_t playerId) {
     return RematchStatus::STARTED;
 }
 
+std::uint64_t Lobby::closeRoomOf(std::uint64_t playerId) {
+    const std::uint64_t roomId = roomIdOf(playerId);
+    const auto state = find(roomId);
+
+    if (!state) {
+        return 0;
+    }
+
+    std::uint64_t otherPlayerId = 0;
+
+    // Unused seats have player ID 0.
+    for (const auto& player : state->getPlayers()) {
+        if (player.playerId != 0 && player.playerId != playerId) {
+            otherPlayerId = player.playerId;
+        }
+    }
+
+    playerRooms.erase(playerId);
+    playerRooms.erase(otherPlayerId);
+    roomsById.erase(roomId);
+
+    return otherPlayerId;
+}
+
+std::uint64_t Lobby::roomIdOf(std::uint64_t playerId) const {
+    const auto it = playerRooms.find(playerId);
+    return it == playerRooms.end() ? 0 : it->second;
+}
+
+std::shared_ptr<Room> Lobby::find(std::uint64_t roomId) const {
+    const auto it = roomsById.find(roomId);
+    return it == roomsById.end() ? nullptr : it->second;
+}
+
+std::unordered_set<std::uint64_t> Lobby::waitingPlayers() const {
+    std::unordered_set<std::uint64_t> waiting;
+
+    for (const auto& [playerId, roomId] : playerRooms) {
+        if (!roomsById.at(roomId)->game) {
+            waiting.insert(playerId);
+        }
+    }
+
+    return waiting;
+}
+
+const Lobby::Rooms& Lobby::rooms() const {
+    return roomsById;
+}
+
 } // namespace bingo::server
