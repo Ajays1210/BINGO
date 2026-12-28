@@ -18,7 +18,7 @@ public:
     using Message = bingo::protocol::Message;
 
 private:
-    boost::asio::io_context& ioContext;
+    boost::asio::io_context ioContext;
     std::shared_ptr<bingo::network::TcpConnection> connection;
 
     struct PendingReceive {
@@ -45,10 +45,9 @@ private:
     }
 
 public:
-    explicit TestTcpConnection(boost::asio::io_context& context)
-        : ioContext(context),
-          connection(
-              std::make_shared<bingo::network::TcpConnection>(context)
+    explicit TestTcpConnection(boost::asio::io_context&)
+        : connection(
+              std::make_shared<bingo::network::TcpConnection>(ioContext)
           ) {}
 
     TestTcpConnection(const TestTcpConnection&) = delete;
