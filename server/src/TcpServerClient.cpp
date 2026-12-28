@@ -185,8 +185,6 @@ void TcpServer::handleConnect(
                 resumeTokens.erase(tokenIt);
                 resumed = true;
                 resumeCandidate = true;
-            } else if (tokenIt != resumeTokens.end()) {
-                resumeTokens.erase(tokenIt);
             }
         }
         if (!resumeCandidate) {
