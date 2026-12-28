@@ -13,7 +13,7 @@
 #include <string>
 #include <thread>
 
-using ::TestTcpConnection;
+using TcpConnection = ::TestTcpConnection;
 using bingo::protocol::Message;
 using bingo::protocol::MessageType;
 
