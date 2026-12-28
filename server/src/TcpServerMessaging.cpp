@@ -4,7 +4,6 @@
 #include "bingo/protocol/Message.h"
 
 #include <cstdint>
-#include <exception>
 #include <iostream>
 #include <memory>
 #include <mutex>
@@ -19,37 +18,47 @@ bool TcpServer::sendToPlayer(
 
     {
         std::lock_guard<std::mutex> lock(playersMutex);
-
         const auto it = clientSessions.find(playerId);
-
-        if (it == clientSessions.end()) {
+        if (it == clientSessions.end() || stopping.load()) {
             return false;
         }
-
         session = it->second;
     }
 
-    try {
-        std::lock_guard<std::mutex> lock(session->sendMutex);
-
-        // Do not send messages while the server is shutting down.
-        if (stopping.load()) {
-            return false;
+    std::weak_ptr<ClientContext> weakContext;
+    {
+        const auto it = playerContexts.find(playerId);
+        if (it != playerContexts.end()) {
+            weakContext = it->second;
         }
-
-        session->connection->sendMessage(message);
-        return true;
     }
-    catch (const std::exception& exception) {
-        std::lock_guard<std::mutex> lock(outputMutex);
 
-        std::cerr << "Failed to send message to Player "
-                  << playerId << ": "
-                  << exception.what() << '\n';
+    session->connection->asyncSendMessage(
+        message,
+        [this, playerId, weakContext](
+            const boost::system::error_code& error
+        ) {
+            if (!error) {
+                return;
+            }
 
-        return false;
-    }
+            boost::asio::post(ioContext, [this, playerId, weakContext, error]() {
+                if (const auto context = weakContext.lock()) {
+                    closeClient(
+                        context,
+                        "failed to send message: " + error.message()
+                    );
+                }
+                else {
+                    std::lock_guard<std::mutex> lock(outputMutex);
+                    std::cerr << "Failed to send message to Player "
+                              << playerId << ": " << error.message() << '\n';
+                }
+            });
+        }
+    );
+
+    return true;
 }
-
 
 } // namespace bingo::server
