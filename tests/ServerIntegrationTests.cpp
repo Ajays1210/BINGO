@@ -516,6 +516,25 @@ void runIntegrationTest() {
             "Resume token was not rotated after use"
         );
 
+        TcpConnection replayedTokenClient(clientIo);
+        replayedTokenClient.connect("127.0.0.1", port);
+        Message replayRequest = makeRequest(MessageType::CONNECT, 61);
+        replayRequest.payload = {
+            {"player_name", "IntegrationPlayer1"},
+            {"resume_token", playerOneResumeToken}
+        };
+        replayedTokenClient.sendMessage(replayRequest);
+        const Message replayResponse = receiveExpected(
+            replayedTokenClient, MessageType::CONNECTED, "Resume token replay"
+        );
+        require(
+            replayResponse.payload.at("player_id").get<std::uint64_t>() !=
+                playerOneId &&
+            !replayResponse.payload.value("resumed", false),
+            "A previously consumed resume token restored the old session"
+        );
+        replayedTokenClient.close();
+
         const Message restoredStart = receiveGameStart(resumedPlayerOne);
         verifyGameStart(restoredStart, playerOneId);
         require(
