@@ -267,6 +267,44 @@ struct ErrorResponse {
     }
 };
 
+
+struct MoveResultResponse {
+    int calledNumber = 0;
+
+    static std::optional<MoveResultResponse> fromJson(
+        const nlohmann::json& payload
+    ) {
+        if (!payload.is_object() ||
+            !payload.contains("called_number") ||
+            !payload.at("called_number").is_number_integer()) {
+            return std::nullopt;
+        }
+
+        const auto& value = payload.at("called_number");
+
+        if (value.is_number_unsigned()) {
+            const auto number = value.get<std::uint64_t>();
+            if (number > static_cast<std::uint64_t>(
+                             std::numeric_limits<int>::max())) {
+                return std::nullopt;
+            }
+            return MoveResultResponse{static_cast<int>(number)};
+        }
+
+        const auto number = value.get<std::int64_t>();
+        if (number < std::numeric_limits<int>::min() ||
+            number > std::numeric_limits<int>::max()) {
+            return std::nullopt;
+        }
+
+        return MoveResultResponse{static_cast<int>(number)};
+    }
+
+    nlohmann::json toJson() const {
+        return {{"called_number", calledNumber}};
+    }
+};
+
 } // namespace bingo::protocol
 
 #endif
