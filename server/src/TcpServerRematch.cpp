@@ -44,7 +44,7 @@ void TcpServer::handleRematch(
         newVote = status == Lobby::RematchStatus::WAITING;
 
         if (validRequest) {
-            const Room& room = locked.state->room;
+            const Room& room = *locked.state;
 
             result.type = bingo::protocol::MessageType::REMATCH;
             result.payload = {
