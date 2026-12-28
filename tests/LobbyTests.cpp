@@ -1,4 +1,5 @@
 #include "bingo/server/Lobby.h"
+#include "bingo/server/LobbyProtocolAdapter.h"
 
 #include <iostream>
 #include <string>
@@ -66,7 +67,7 @@ int main() {
     invalidMove.type = bingo::protocol::MessageType::MAKE_MOVE;
     invalidMove.requestId = 70;
     invalidMove.payload = {{"number", 1}};
-    const auto noRoomMove = lobby.handle(99, "Nobody", invalidMove, 60);
+    const auto noRoomMove = LobbyProtocolAdapter::handle(lobby, 99, "Nobody", invalidMove, 60);
     expect(noRoomMove.outgoingMessages.size() == 1 &&
                noRoomMove.outgoingMessages.front().message.type ==
                    bingo::protocol::MessageType::ERROR_MESSAGE,
@@ -76,7 +77,7 @@ int main() {
     moveRequest.type = bingo::protocol::MessageType::MAKE_MOVE;
     moveRequest.requestId = 71;
     moveRequest.payload = {{"number", 1}};
-    const auto moveResult = lobby.handle(
+    const auto moveResult = LobbyProtocolAdapter::handle(lobby, 
         lobby.find(1001)->game->getCurrentPlayerId(),
         "Alice",
         moveRequest,
@@ -98,7 +99,7 @@ int main() {
     rematchRequest.type = bingo::protocol::MessageType::REMATCH;
     rematchRequest.requestId = 80;
 
-    const auto firstVote = lobby.handle(1, "Alice", rematchRequest, 60);
+    const auto firstVote = LobbyProtocolAdapter::handle(lobby, 1, "Alice", rematchRequest, 60);
     expect(firstVote.outgoingMessages.size() == 2 &&
                firstVote.outgoingMessages.front().recipientId == 1 &&
                firstVote.outgoingMessages.back().recipientId == 2 &&
@@ -107,12 +108,12 @@ int main() {
            "Lobby::handle notifies only the opponent about a new rematch vote");
 
     rematchRequest.requestId = 81;
-    const auto duplicateVote = lobby.handle(1, "Alice", rematchRequest, 60);
+    const auto duplicateVote = LobbyProtocolAdapter::handle(lobby, 1, "Alice", rematchRequest, 60);
     expect(duplicateVote.outgoingMessages.size() == 1,
            "Repeated Lobby::handle rematch vote does not notify the opponent");
 
     rematchRequest.requestId = 82;
-    const auto secondVote = lobby.handle(2, "Bob", rematchRequest, 60);
+    const auto secondVote = LobbyProtocolAdapter::handle(lobby, 2, "Bob", rematchRequest, 60);
     expect(secondVote.gameRestarted &&
                secondVote.updateTurnClock &&
                secondVote.turnClockRunning &&
@@ -125,11 +126,11 @@ int main() {
 
     finishCurrentGame(lobby, 1001);
     rematchRequest.requestId = 83;
-    const auto nextFirstVote = lobby.handle(1, "Alice", rematchRequest, 60);
+    const auto nextFirstVote = LobbyProtocolAdapter::handle(lobby, 1, "Alice", rematchRequest, 60);
     expect(nextFirstVote.outgoingMessages.size() == 2,
            "Next game accepts a fresh first vote");
     rematchRequest.requestId = 84;
-    const auto nextSecondVote = lobby.handle(2, "Bob", rematchRequest, 60);
+    const auto nextSecondVote = LobbyProtocolAdapter::handle(lobby, 2, "Bob", rematchRequest, 60);
     expect(nextSecondVote.gameRestarted &&
                nextSecondVote.outgoingMessages.size() == 3,
            "Next rematch starts after both fresh votes");
@@ -149,7 +150,7 @@ int main() {
     bingo::protocol::Message createRequest;
     createRequest.type = bingo::protocol::MessageType::CREATE_ROOM;
     createRequest.requestId = 100;
-    const auto created = requestLobby.handle(10, "Dave", createRequest, 60);
+    const auto created = LobbyProtocolAdapter::handle(requestLobby, 10, "Dave", createRequest, 60);
     expect(created.outgoingMessages.size() == 1 &&
                created.outgoingMessages.front().message.type ==
                    bingo::protocol::MessageType::ROOM_CREATED,
@@ -159,7 +160,7 @@ int main() {
     joinRequest.type = bingo::protocol::MessageType::JOIN_ROOM;
     joinRequest.requestId = 101;
     joinRequest.payload = {{"room_id", 1001}};
-    const auto joined = requestLobby.handle(11, "Eve", joinRequest, 60);
+    const auto joined = LobbyProtocolAdapter::handle(requestLobby, 11, "Eve", joinRequest, 60);
     expect(joined.outgoingMessages.size() == 3 &&
                joined.outgoingMessages[0].message.type ==
                    bingo::protocol::MessageType::ROOM_JOINED &&
@@ -175,14 +176,14 @@ int main() {
     readyRequest.type = bingo::protocol::MessageType::PLAYER_READY;
     readyRequest.requestId = 102;
     const auto firstReady =
-        requestLobby.handle(10, "Dave", readyRequest, 60);
+        LobbyProtocolAdapter::handle(requestLobby, 10, "Dave", readyRequest, 60);
     expect(firstReady.outgoingMessages.size() == 2 &&
                !firstReady.updateTurnClock,
            "Lobby::handle broadcasts first ready event without starting game");
 
     readyRequest.requestId = 103;
     const auto secondReady =
-        requestLobby.handle(11, "Eve", readyRequest, 60);
+        LobbyProtocolAdapter::handle(requestLobby, 11, "Eve", readyRequest, 60);
     expect(secondReady.outgoingMessages.size() == 4 &&
                secondReady.updateTurnClock &&
                secondReady.turnClockRunning &&
@@ -195,7 +196,7 @@ int main() {
     bingo::protocol::Message leaveRequest;
     leaveRequest.type = bingo::protocol::MessageType::LEAVE_ROOM;
     leaveRequest.requestId = 104;
-    const auto left = requestLobby.handle(10, "Dave", leaveRequest, 60);
+    const auto left = LobbyProtocolAdapter::handle(requestLobby, 10, "Dave", leaveRequest, 60);
     expect(left.outgoingMessages.size() == 2 &&
                left.outgoingMessages[0].recipientId == 11 &&
                left.outgoingMessages[0].message.type ==
