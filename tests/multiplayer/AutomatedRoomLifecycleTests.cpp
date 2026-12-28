@@ -143,8 +143,8 @@ int main() try {
     y.close();
     receive(x, MessageType::PLAYER_CONNECTION_LOST, "repeat temporary disconnect");
 
-    auto duplicate = request(MessageType::CREATE_ROOM, 30);
-    x.sendMessage(duplicate);
+    auto repeatedDuplicate = request(MessageType::CREATE_ROOM, 30);
+    x.sendMessage(repeatedDuplicate);
     require(receiveRequest(x, MessageType::ERROR_MESSAGE, 30,
                            "retained room after repeated disconnect").type ==
                 MessageType::ERROR_MESSAGE,
