@@ -31,7 +31,7 @@ private:
 
         {
             std::lock_guard<std::mutex> lock(state->mutex);
-            state->stopped = true;
+            state->stop();
         }
 
         state->condition.notify_all();
@@ -50,7 +50,7 @@ private:
             {
                 std::lock_guard<std::mutex> lock(state->mutex);
 
-                if (state->stopped) {
+                if (state->isStopped()) {
                     return;
                 }
             }
@@ -229,16 +229,7 @@ private:
 
                         messageQueue.currentPlayerId = currentPlayerId;
 
-                        messageQueue.gameStarted = true;
-                        messageQueue.gameOver = false;
-                        messageQueue.gameOverMessageReceived = false;
-                        messageQueue.opponentDisconnected = false;
-
-                        messageQueue.movePending = false;
-                        messageQueue.inputAvailable = false;
-
-                        messageQueue.inputValue.clear();
-                        messageQueue.inputError.clear();
+                        messageQueue.startGame();
 
                         ++messageQueue.stateVersion;
                     }
@@ -349,7 +340,7 @@ private:
                         );
 
                         messageQueue.currentPlayerId = nextPlayerId;
-                        messageQueue.gameOver = gameOver;
+                        messageQueue.setGameOverPendingNotification(gameOver);
 
                         ++messageQueue.stateVersion;
                     }
@@ -366,7 +357,7 @@ private:
                         );
 
                         // Stop accepting game input immediately.
-                        messageQueue.gameOver = true;
+                        messageQueue.setPhase(ClientPhase::GameOverPendingNotification);
 
                         ++messageQueue.stateVersion;
                     }
@@ -421,7 +412,7 @@ private:
                         );
 
                         // Notify the main thread only after printing is complete.
-                        messageQueue.gameOverMessageReceived = true;
+                        messageQueue.setGameOverNotificationReceived();
                     }
 
                     messageQueue.condition.notify_all();
@@ -474,8 +465,7 @@ private:
                             messageQueue.mutex
                         );
 
-                        messageQueue.opponentDisconnected = true;
-                        messageQueue.gameOver = true;
+                        messageQueue.setPhase(ClientPhase::OpponentDisconnected);
 
                         ++messageQueue.stateVersion;
                     }
