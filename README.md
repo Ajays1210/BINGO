@@ -269,6 +269,10 @@ The common components provide TCP connection handling, JSON message serializatio
 
 Clients send requests to the server. The server validates requests and maintains the official game state, preventing clients from independently deciding game outcomes.
 
+## Concurrency and Locking
+
+The server lock order, room lifecycle synchronization, session locking, shutdown rules, and client notification ownership are documented in [docs/concurrency.md](docs/concurrency.md).
+
 ## Testing
 
 The project contains **21 automated CTest suites**.
