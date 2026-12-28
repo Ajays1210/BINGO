@@ -9,6 +9,7 @@
 #include <exception>
 #include <iostream>
 #include <future>
+#include <functional>
 #include <set>
 #include <thread>
 #include <vector>
@@ -457,59 +458,68 @@ int main() {
     }
 
     {
-        boost::asio::io_context invalidIo;
-        Tcp::acceptor invalidAcceptor(
-            invalidIo, Tcp::endpoint(Tcp::v4(), 0));
-        Tcp::socket invalidPeer(invalidIo);
-        invalidPeer.connect(Tcp::endpoint(
-            boost::asio::ip::address_v4::loopback(),
-            invalidAcceptor.local_endpoint().port()));
-        Tcp::socket invalidAccepted(invalidIo);
-        invalidAcceptor.accept(invalidAccepted);
-        auto invalidConnection =
-            std::make_shared<bingo::network::TcpConnection>(
-                std::move(invalidAccepted));
-        auto invalidWork = boost::asio::make_work_guard(invalidIo);
-        std::promise<boost::system::error_code> invalidPromise;
-        auto invalidFuture = invalidPromise.get_future();
-        invalidConnection->asyncReceiveMessage(
-            [&invalidPromise](const auto& error, auto) {
-                invalidPromise.set_value(error);
-            });
-        std::thread invalidThread([&] { invalidIo.run(); });
+        const auto verifyInvalidFrame = [](
+            const std::array<std::uint8_t, 4>& header,
+            const char* description
+        ) {
+            boost::asio::io_context invalidIo;
+            Tcp::acceptor invalidAcceptor(
+                invalidIo, Tcp::endpoint(Tcp::v4(), 0));
+            Tcp::socket invalidPeer(invalidIo);
+            invalidPeer.connect(Tcp::endpoint(
+                boost::asio::ip::address_v4::loopback(),
+                invalidAcceptor.local_endpoint().port()));
+            Tcp::socket invalidAccepted(invalidIo);
+            invalidAcceptor.accept(invalidAccepted);
+            auto invalidConnection =
+                std::make_shared<bingo::network::TcpConnection>(
+                    std::move(invalidAccepted));
+            auto invalidWork = boost::asio::make_work_guard(invalidIo);
+            std::promise<boost::system::error_code> invalidPromise;
+            auto invalidFuture = invalidPromise.get_future();
+            invalidConnection->asyncReceiveMessage(
+                [&invalidPromise](const auto& error, auto) {
+                    invalidPromise.set_value(error);
+                });
+            std::thread invalidThread([&] { invalidIo.run(); });
+            boost::asio::write(
+                invalidPeer, boost::asio::buffer(header));
 
+            bool rejected = false;
+            if (invalidFuture.wait_for(2s) == std::future_status::ready) {
+                rejected =
+                    invalidFuture.get() == boost::asio::error::message_size;
+            }
+
+            std::promise<void> closedPromise;
+            auto closedFuture = closedPromise.get_future();
+            invalidConnection->asyncClose(
+                [&closedPromise](const auto& error) {
+                    if (!error) closedPromise.set_value();
+                });
+            const bool closed =
+                closedFuture.wait_for(2s) == std::future_status::ready;
+            invalidWork.reset();
+            invalidThread.join();
+            invalidPeer.close();
+
+            if (!rejected || !closed) {
+                std::cerr << description
+                          << " incoming frame was not rejected cleanly\\n";
+            }
+            return rejected && closed;
+        };
+
+        const std::array<std::uint8_t, 4> zeroLengthHeader = {
+            0x00, 0x00, 0x00, 0x00
+        };
         const std::array<std::uint8_t, 4> oversizedHeader = {
             0x00, 0x00, 0x40, 0x01
         };
-        boost::asio::write(
-            invalidPeer, boost::asio::buffer(oversizedHeader));
-
-        if (invalidFuture.wait_for(2s) != std::future_status::ready ||
-            invalidFuture.get() != boost::asio::error::message_size) {
-            std::cerr << "Oversized incoming frame was not rejected\n";
-            invalidConnection->asyncClose();
-            invalidWork.reset();
-            invalidThread.join();
-            invalidPeer.close();
+        if (!verifyInvalidFrame(zeroLengthHeader, "Zero-length") ||
+            !verifyInvalidFrame(oversizedHeader, "Oversized")) {
             return 1;
         }
-
-        std::promise<void> invalidClosedPromise;
-        auto invalidClosedFuture = invalidClosedPromise.get_future();
-        invalidConnection->asyncClose(
-            [&invalidClosedPromise](const auto& error) {
-                if (!error) invalidClosedPromise.set_value();
-            });
-        if (invalidClosedFuture.wait_for(2s) != std::future_status::ready) {
-            std::cerr << "Invalid-frame connection did not close\n";
-            invalidWork.reset();
-            invalidThread.join();
-            invalidPeer.close();
-            return 1;
-        }
-        invalidWork.reset();
-        invalidThread.join();
-        invalidPeer.close();
     }
 
     std::cout << "TcpConnection asynchronous transport test passed\n";
