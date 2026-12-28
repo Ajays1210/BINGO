@@ -107,13 +107,18 @@ private:
 
                     const std::string playerName =
                         message.payload.at("player_name").get<std::string>();
+                    const bool isSelf =
+                        message.payload.value("is_self", false);
 
                     {
                         std::lock_guard<std::mutex> lock(messageQueue.mutex);
 
                         messageQueue.terminalNotifications.push_back(
-                            playerName + " joined your room. "
-                            "Mark yourself Ready to start."
+                            isSelf
+                                ? "You joined the room. "
+                                  "Wait for the other player or mark yourself Ready."
+                                : playerName + " joined your room. "
+                                  "Mark yourself Ready to start."
                         );
                     }
 
