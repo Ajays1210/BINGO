@@ -331,16 +331,14 @@ struct MoveResultResponse {
 
         if (value.is_number_unsigned()) {
             const auto number = value.get<std::uint64_t>();
-            if (number > static_cast<std::uint64_t>(
-                             std::numeric_limits<int>::max())) {
+            if (number < 1 || number > 25) {
                 return std::nullopt;
             }
             return MoveResultResponse{static_cast<int>(number)};
         }
 
         const auto number = value.get<std::int64_t>();
-        if (number < std::numeric_limits<int>::min() ||
-            number > std::numeric_limits<int>::max()) {
+        if (number < 1 || number > 25) {
             return std::nullopt;
         }
 
