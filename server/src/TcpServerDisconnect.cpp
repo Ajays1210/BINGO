@@ -85,20 +85,36 @@ void TcpServer::cleanupClient(
     context->handshakeTimer.cancel();
 
     if (playerId != 0) {
-        releaseRoom(playerId, playerName, "disconnected from the game");
-
-        std::size_t remainingPlayers = 0;
+        bool retainedForReconnect = false;
+        std::size_t connectedPlayers = 0;
         {
             std::lock_guard<std::mutex> lock(playersMutex);
-            players.erase(playerId);
             clientSessions.erase(playerId);
             playerContexts.erase(playerId);
-            remainingPlayers = players.size();
+
+            const auto tokenIt = resumeTokens.find(context->resumeToken);
+            if (tokenIt != resumeTokens.end()) {
+                tokenIt->second.expiresAt =
+                    std::chrono::steady_clock::now() +
+                    config.reconnectGracePeriod;
+                retainedForReconnect = true;
+            }
+            connectedPlayers = clientSessions.size();
+        }
+
+        if (retainedForReconnect) {
+            bingo::logging::Logger::info(
+                "Player ", playerId,
+                " disconnected; session retained for reconnect grace period."
+            );
+        } else {
+            releaseRoom(playerId, playerName, "disconnected from the game");
+            std::lock_guard<std::mutex> lock(playersMutex);
+            players.erase(playerId);
         }
 
         bingo::logging::Logger::info(
-            "Player ", playerId,
-            " removed from registry; connected_players=", remainingPlayers
+            "Connected players after disconnect: ", connectedPlayers
         );
     }
 
