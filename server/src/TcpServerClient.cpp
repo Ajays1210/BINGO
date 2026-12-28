@@ -1,14 +1,13 @@
 #include "bingo/server/TcpServer.h"
 
 #include "bingo/network/TcpConnection.h"
+#include "bingo/logging/Logger.h"
 #include "bingo/protocol/Message.h"
 #include "bingo/protocol/Payloads.h"
 
 #include <chrono>
 #include <cstdint>
-#include <iostream>
 #include <memory>
-#include <mutex>
 #include <stdexcept>
 #include <string>
 
@@ -20,7 +19,7 @@ void TcpServer::handleClient(
     auto context = std::make_shared<ClientContext>(ioContext, client);
     clientContexts.emplace(client, context);
 
-    context->handshakeTimer.expires_after(std::chrono::seconds(5));
+    context->handshakeTimer.expires_after(config.handshakeTimeout);
     context->handshakeTimer.async_wait(
         [this, context](const boost::system::error_code& error) {
             if (!error && !context->authenticated) {
@@ -163,13 +162,11 @@ void TcpServer::handleConnect(
 
     context->handshakeTimer.cancel();
 
-    {
-        std::lock_guard<std::mutex> lock(outputMutex);
-        std::cout << "\nPlayer connected!\n"
-                  << "Player ID: " << playerId << '\n'
-                  << "Player name: " << playerName << '\n'
-                  << "Connected players: " << connectedPlayers << '\n';
-    }
+    bingo::logging::Logger::info(
+        "Player connected: id=", playerId,
+        ", name=", playerName,
+        ", connected_players=", connectedPlayers
+    );
 
     bingo::protocol::Message response;
     response.type = bingo::protocol::MessageType::CONNECTED;
@@ -192,11 +189,9 @@ void TcpServer::handleConnect(
                 return;
             }
 
-            {
-                std::lock_guard<std::mutex> lock(outputMutex);
-                std::cout << "CONNECTED response sent to Player "
-                          << context->playerId << ".\n";
-            }
+            bingo::logging::Logger::info(
+                "CONNECTED response sent to player ", context->playerId
+            );
 
             readClientMessage(context);
         }
@@ -213,16 +208,15 @@ void TcpServer::closeClient(
 
     context->cleanedUp = true;
 
-    {
-        std::lock_guard<std::mutex> lock(outputMutex);
-        if (context->playerId != 0) {
-            std::cout << "\nPlayer " << context->playerId
-                      << " disconnected.\n";
-        }
-        else {
-            std::cout << "\nClient connection rejected or closed.\n";
-        }
-        std::cout << "Reason: " << reason << '\n';
+    if (context->playerId != 0) {
+        bingo::logging::Logger::info(
+            "Player ", context->playerId, " disconnected: ", reason
+        );
+    }
+    else {
+        bingo::logging::Logger::warning(
+            "Unauthenticated client connection closed: ", reason
+        );
     }
 
     cleanupClient(context);
