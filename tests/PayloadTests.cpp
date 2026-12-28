@@ -279,19 +279,28 @@ bool testPlayerDisconnectedPayload() {
     return parsed && parsed->message == "Opponent left";
 }
 
-bool testRematchRequestAcceptsOptionalRoomId() {
-    const auto omitted = bingo::protocol::RematchRequest::fromJson(
+bool testRematchRequestAllowsOmittedRoomId() {
+    const auto parsed = bingo::protocol::RematchRequest::fromJson(
         nlohmann::json::object());
-    const auto included =
-        bingo::protocol::RematchRequest::fromJson({{"room_id", 1001}});
-    if (!omitted || omitted->roomId || !included ||
-        included->roomId != 1001) {
+    return parsed.has_value() && !parsed->roomId.has_value();
+}
+
+bool testRematchRequestRoundTripsRoomId() {
+    const auto parsed = bingo::protocol::RematchRequest::fromJson(
+        nlohmann::json{{"room_id", std::uint64_t{1001}}});
+    if (!parsed || parsed->roomId.value_or(0) != 1001) {
+        return false;
+    }
+
+    const auto serialized = parsed->toJson();
+    if (!serialized.is_object() ||
+        serialized.value("room_id", std::uint64_t{0}) != 1001) {
         return false;
     }
 
     const auto roundTrip =
-        bingo::protocol::RematchRequest::fromJson(included->toJson());
-    return roundTrip && roundTrip->roomId == 1001;
+        bingo::protocol::RematchRequest::fromJson(serialized);
+    return roundTrip && roundTrip->roomId.value_or(0) == 1001;
 }
 
 bool testRematchRequestRejectsMalformedRoomId() {
@@ -355,8 +364,10 @@ int main() {
         {"PLAYER_JOINED rejects invalid optional identifiers",
          testPlayerJoinedRejectsInvalidOptionalIdentifiers},
         {"PLAYER_DISCONNECTED payload", testPlayerDisconnectedPayload},
-        {"REMATCH request accepts optional room ID",
-         testRematchRequestAcceptsOptionalRoomId},
+        {"REMATCH request allows omitted room ID",
+         testRematchRequestAllowsOmittedRoomId},
+        {"REMATCH request round trips room ID",
+         testRematchRequestRoundTripsRoomId},
         {"REMATCH request rejects malformed room ID",
          testRematchRequestRejectsMalformedRoomId},
         {"REMATCH notification payload", testRematchPayload}
