@@ -149,28 +149,7 @@ namespace bingo::server {
             const bingo::protocol::Message& request
         );
 
-        void handleCreateRoom(
-            std::uint64_t playerId,
-            const std::string& playerName,
-            bingo::protocol::Message& result
-        );
-
-        void handleJoinRoom(
-            std::uint64_t playerId,
-            const std::string& playerName,
-            const bingo::protocol::Message& request,
-            bingo::protocol::Message& result
-        );
-
-        bingo::protocol::Message makeGameStart(
-            const std::array<RoomPlayer, Room::MAX_PLAYERS>& players,
-            std::uint64_t roomId,
-            std::uint64_t recipientId,
-            const Game::Board& board,
-            std::uint64_t currentPlayerId
-        ) const;
-
-        void handlePlayerReady(
+        void handleLobbyRequest(
             std::uint64_t playerId,
             const std::string& playerName,
             const bingo::protocol::Message& request
