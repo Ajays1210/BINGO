@@ -28,11 +28,6 @@ const char* rejectionText(Game::MoveStatus status) {
     return "Move could not be processed";
 }
 
-nlohmann::json winnerOf(const Game& game) {
-    const auto winner = game.getWinnerId();
-    return winner ? nlohmann::json(*winner) : nlohmann::json(nullptr);
-}
-
 bingo::protocol::Message makeGameStartMessage(
     const Room& room,
     const RoomPlayer& recipient,
@@ -58,13 +53,6 @@ bingo::protocol::Message makeGameStartMessage(
 
     bingo::protocol::Message message;
     message.type = bingo::protocol::MessageType::GAME_START;
-    message.payload = bingo::protocol::GameStartNotification{
-        recipient.playerId,
-        game.getCurrentPlayerId(),
-        std::move(players),
-        std::move(boardRows),
-        turnSeconds
-    }.toJson();
     message.payload = bingo::protocol::GameStartNotification{
         recipient.playerId,
         game.getCurrentPlayerId(),
@@ -429,7 +417,7 @@ Lobby::HandleResult Lobby::handle(
                     state->getRoomId(),
                     player.playerId,
                     game.isTie(),
-                    winnerOf(game)
+                    game.getWinnerId()
                 }.toJson();
             result.outgoingMessages.push_back({
                 player.playerId, std::move(gameState)
