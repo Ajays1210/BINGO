@@ -14,6 +14,8 @@ using bingo::protocol::ConnectRequest;
 using bingo::protocol::ConnectedResponse;
 using bingo::protocol::JoinRoomRequest;
 using bingo::protocol::MakeMoveRequest;
+using bingo::protocol::RoomSummaryResponse;
+using bingo::protocol::ErrorResponse;
 
 bool testConnectRequestRoundTrip() {
     const ConnectRequest request{"Player One"};
@@ -78,6 +80,36 @@ bool testConnectedResponseRejectsZeroPlayerId() {
     });
 }
 
+
+bool testRoomSummaryRoundTrip() {
+    const RoomSummaryResponse response{1001, 2, 2};
+    const auto parsed = RoomSummaryResponse::fromJson(response.toJson());
+
+    return parsed &&
+           parsed->roomId == response.roomId &&
+           parsed->playerCount == response.playerCount &&
+           parsed->maxPlayers == response.maxPlayers;
+}
+
+bool testRoomSummaryRejectsInvalidCounts() {
+    return !RoomSummaryResponse::fromJson({
+        {"room_id", 1001},
+        {"player_count", 3},
+        {"max_players", 2}
+    });
+}
+
+bool testErrorResponseRoundTrip() {
+    const ErrorResponse response{"Room is full"};
+    const auto parsed = ErrorResponse::fromJson(response.toJson());
+
+    return parsed && parsed->message == response.message;
+}
+
+bool testErrorResponseRejectsNonStringMessage() {
+    return !ErrorResponse::fromJson({{"message", 42}});
+}
+
 } // namespace
 
 int main() {
@@ -100,7 +132,12 @@ int main() {
          testMoveRequestRejectsFloatingPoint},
         {"CONNECTED response round trip", testConnectedResponseRoundTrip},
         {"CONNECTED response rejects zero player ID",
-         testConnectedResponseRejectsZeroPlayerId}
+         testConnectedResponseRejectsZeroPlayerId},
+        {"ROOM summary round trip", testRoomSummaryRoundTrip},
+        {"ROOM summary rejects invalid counts", testRoomSummaryRejectsInvalidCounts},
+        {"ERROR response round trip", testErrorResponseRoundTrip},
+        {"ERROR response rejects non-string message",
+         testErrorResponseRejectsNonStringMessage}
     };
 
     int passed = 0;
