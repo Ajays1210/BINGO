@@ -135,6 +135,7 @@ namespace bingo::server {
         > playerContexts;
 
         std::unordered_map<std::uint64_t, std::string> players;
+        std::unordered_set<std::uint64_t> disconnectedPlayers;
 
         struct DisconnectedPlayer {
             std::uint64_t playerId = 0;
