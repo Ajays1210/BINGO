@@ -1,4 +1,3 @@
-
 #ifndef BINGO_MESSAGE_H
 #define BINGO_MESSAGE_H
 

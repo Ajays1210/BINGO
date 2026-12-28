@@ -82,7 +82,7 @@ void TcpServer::handlePlayerReady(
             if (success && room.has_value()) {
                 if (room->areAllPlayersReady()) {
                     auto game = std::make_shared<Game>(room->getPlayers());
-                    games[roomId] = game;
+                    locked.state->game = game;
 
                     currentPlayerId = game->getCurrentPlayerId();
 

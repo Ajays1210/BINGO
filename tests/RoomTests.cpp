@@ -1,4 +1,3 @@
-
 #include "bingo/server/Room.h"
 #include "bingo/server/RoomManager.h"
 

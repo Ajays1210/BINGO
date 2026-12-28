@@ -1,10 +1,10 @@
-
 #ifndef BINGO_TCP_SERVER_H
 #define BINGO_TCP_SERVER_H
 
 #include "bingo/protocol/Message.h"
 #include "bingo/server/Game.h"
 #include "bingo/server/RoomManager.h"
+#include "bingo/server/RoomState.h"
 
 #include <boost/asio.hpp>
 
@@ -99,29 +99,20 @@ namespace bingo::server {
         // mutex before acquiring a session's sendMutex.
         std::mutex playersMutex;
 
-        // Protects playerRooms, games, rematchRequests and roomSync as one
-        // state group. While held, RoomManager methods may acquire
+        // Protects playerRooms and roomStates as one state group.
+        // While held, RoomManager methods may acquire
         // RoomManager::roomsMutex; preserve this order.
         std::mutex roomMembershipMutex;
 
-        struct RoomSync {
-            // Keeps one room's state changes and the messages that announce
-            // them in the same order. Acquire before roomMembershipMutex.
-            std::mutex mutex;
-            // Set while a turn is running; guarded by roomMembershipMutex.
-            std::optional<std::chrono::steady_clock::time_point>
-                turnDeadline;
-        };
-
         struct LockedRoom {
             std::uint64_t id = 0;
-            std::shared_ptr<RoomSync> sync;
-            // Declared last so that it unlocks before sync is released.
+            std::shared_ptr<RoomState> state;
+            // Declared last so that it unlocks before state is released.
             std::unique_lock<std::mutex> lock;
         };
 
-        std::unordered_map<std::uint64_t, std::shared_ptr<RoomSync>>
-            roomSync;
+        std::unordered_map<std::uint64_t, std::shared_ptr<RoomState>>
+            roomStates;
 
         std::chrono::milliseconds turnTimeout{std::chrono::seconds(60)};
         std::chrono::milliseconds idleTimeout{std::chrono::minutes(10)};
@@ -159,16 +150,6 @@ namespace bingo::server {
         > clientSessions;
 
         RoomManager roomManager;
-
-        std::unordered_map<
-            std::uint64_t,
-            std::shared_ptr<Game>
-        > games;
-
-        std::unordered_map<
-            std::uint64_t,
-            std::unordered_set<std::uint64_t>
-        > rematchRequests;
 
         bool sendToPlayer(
             std::uint64_t playerId,

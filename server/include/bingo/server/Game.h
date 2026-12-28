@@ -1,4 +1,3 @@
-
 #ifndef BINGO_GAME_H
 #define BINGO_GAME_H
 

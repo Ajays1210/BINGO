@@ -101,10 +101,8 @@ void TcpServer::handleMove(
 
     if (room.id != 0) {
         std::lock_guard<std::mutex> lock(roomMembershipMutex);
-        const auto game = games.find(room.id);
-
-        if (game != games.end()) {
-            move = game->second->makeMove(playerId, *number);
+        if (const auto& game = room.state->game) {
+            move = game->makeMove(playerId, *number);
         }
     }
 
@@ -138,7 +136,7 @@ void TcpServer::publishMove(
 
     {
         std::lock_guard<std::mutex> lock(roomMembershipMutex);
-        const Game& game = *games.at(room.id);
+        const Game& game = *room.state->game;
         gameOver = game.isGameOver();
 
         result.type = bingo::protocol::MessageType::MOVE_RESULT;

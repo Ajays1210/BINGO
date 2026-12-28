@@ -1,4 +1,3 @@
-
 #include "bingo/server/TcpServer.h"
 
 #include "bingo/network/TcpConnection.h"
@@ -48,9 +47,7 @@ bool TcpServer::releaseRoom(
             playerRooms.erase(remainingPlayerId);
         }
 
-        games.erase(roomId);
-        rematchRequests.erase(roomId);
-        roomSync.erase(roomId);
+        roomStates.erase(roomId);
     }
 
     // The opponent may have been waiting a long time. Start their idle

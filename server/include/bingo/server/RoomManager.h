@@ -1,4 +1,3 @@
-
 #ifndef BINGO_ROOM_MANAGER_H
 #define BINGO_ROOM_MANAGER_H
 

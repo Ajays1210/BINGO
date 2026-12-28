@@ -41,24 +41,23 @@ void TcpServer::handleRematch(
         std::lock_guard<std::mutex> lock(roomMembershipMutex);
 
         if (roomId != 0) {
-            const auto gameIt = games.find(roomId);
+            const auto game = locked.state->game;
             const auto room = roomManager.getRoom(roomId);
 
-            if (gameIt != games.end() &&
-                room.has_value() &&
-                gameIt->second->isGameOver()) {
+            if (game && room.has_value()
+                && game->isGameOver()) {
 
                 validRequest = true;
 
                 const auto& roomPlayers = room->getPlayers();
 
-                rematchRequests[roomId].insert(playerId);
+                auto& votes = locked.state->rematchVotes;
+                votes.insert(playerId);
 
-                if (rematchRequests[roomId].size() ==
-                    Room::MAX_PLAYERS) {
+                if (votes.size() == Room::MAX_PLAYERS) {
 
                     const std::size_t nextStartingIndex =
-                        (gameIt->second->getStartingPlayerIndex() + 1) %
+                        (game->getStartingPlayerIndex() + 1) %
                         Room::MAX_PLAYERS;
 
                     auto newGame = std::make_shared<Game>(
@@ -97,8 +96,8 @@ void TcpServer::handleRematch(
                     }
 
                     // All message preparation succeeded. Commit.
-                    games[roomId] = newGame;
-                    rematchRequests.erase(roomId);
+                    locked.state->game = newGame;
+                    votes.clear();
 
                     gameRestarted = true;
                 }

@@ -1,4 +1,3 @@
-
 #include "bingo/server/TcpServer.h"
 
 #include "bingo/network/TcpConnection.h"

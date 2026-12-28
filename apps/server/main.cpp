@@ -1,4 +1,3 @@
-
 #include "bingo/network/Discovery.h"
 #include "bingo/network/Port.h"
 #include "bingo/server/TcpServer.h"

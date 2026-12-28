@@ -36,11 +36,11 @@ TcpServer::LockedRoom TcpServer::lockRoomOf(std::uint64_t playerId) {
             }
 
             room.id = it->second;
-            room.sync = roomSync.at(room.id);
+            room.state = roomStates.at(room.id);
         }
 
         // Wait without holding the registry, then check nothing changed.
-        room.lock = std::unique_lock<std::mutex>(room.sync->mutex);
+        room.lock = std::unique_lock<std::mutex>(room.state->mutex);
 
         std::lock_guard<std::mutex> lock(roomMembershipMutex);
         const auto it = playerRooms.find(playerId);
@@ -53,10 +53,10 @@ TcpServer::LockedRoom TcpServer::lockRoomOf(std::uint64_t playerId) {
 
 void TcpServer::restartTurnClock(const LockedRoom& room, bool running) {
     std::lock_guard<std::mutex> lock(roomMembershipMutex);
-    room.sync->turnDeadline.reset();
+    room.state->turnDeadline.reset();
 
     if (running) {
-        room.sync->turnDeadline = Clock::now() + turnTimeout;
+        room.state->turnDeadline = Clock::now() + turnTimeout;
     }
 }
 
@@ -82,13 +82,11 @@ void TcpServer::skipExpiredTurns() {
         std::lock_guard<std::mutex> lock(roomMembershipMutex);
         const auto now = Clock::now();
 
-        for (const auto& [roomId, game] : games) {
-            const auto sync = roomSync.find(roomId);
-
-            if (sync != roomSync.end() && sync->second->turnDeadline &&
-                *sync->second->turnDeadline <= now) {
-                expiredPlayers.push_back(game->getCurrentPlayerId());
-            }
+        for (const auto& [roomId, state] : roomStates) {
+            if (state->game && state->turnDeadline &&
+                *state->turnDeadline <= now) {
+                expiredPlayers.push_back(state->game->getCurrentPlayerId());
+                }
         }
     }
 
@@ -105,24 +103,24 @@ void TcpServer::skipExpiredTurns() {
 
         {
             std::lock_guard<std::mutex> lock(roomMembershipMutex);
-            const auto game = games.find(room.id);
+            const auto& game = room.state->game;
 
             // A move may have arrived while waiting for the room.
-            if (game == games.end() || !room.sync->turnDeadline ||
-                *room.sync->turnDeadline > Clock::now()) {
+            if (!game || !room.state->turnDeadline ||
+                *room.state->turnDeadline > Clock::now()) {
                 continue;
-            }
+                }
 
-            game->second->skipTurn();
-            room.sync->turnDeadline = Clock::now() + turnTimeout;
+            game->skipTurn();
+            room.state->turnDeadline = Clock::now() + turnTimeout;
 
             message.payload = {
-                {"room_id", room.id},
-                {"skipped_player_id", playerId},
-                {"next_player_id", game->second->getCurrentPlayerId()}
+                    {"room_id", room.id},
+                    {"skipped_player_id", playerId},
+                    {"next_player_id", game->getCurrentPlayerId()}
             };
 
-            for (const auto& player : game->second->getPlayers()) {
+            for (const auto& player : game->getPlayers()) {
                 recipients.push_back(player.playerId);
             }
         }
@@ -142,7 +140,7 @@ void TcpServer::closeIdleClients() {
         std::lock_guard<std::mutex> lock(roomMembershipMutex);
 
         for (const auto& [playerId, roomId] : playerRooms) {
-            if (games.find(roomId) == games.end()) {
+            if (!roomStates.at(roomId)->game) {
                 waiting.insert(playerId);
             }
         }

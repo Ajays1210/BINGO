@@ -1,4 +1,3 @@
-
 #include "MultiplayerTestHelpers.h"
 
 #include "bingo/protocol/Frame.h"

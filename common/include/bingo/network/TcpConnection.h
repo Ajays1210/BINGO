@@ -1,4 +1,3 @@
-
 #ifndef BINGO_TCP_CONNECTION_H
 #define BINGO_TCP_CONNECTION_H
 

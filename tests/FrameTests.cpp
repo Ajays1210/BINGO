@@ -1,4 +1,3 @@
-
 #include "bingo/protocol/Frame.h"
 
 #include <cstdint>

@@ -1,4 +1,3 @@
-
 #include "TestReceive.h"
 #include "bingo/network/TcpConnection.h"
 #include "bingo/protocol/Message.h"
