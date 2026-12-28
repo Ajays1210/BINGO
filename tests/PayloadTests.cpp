@@ -171,7 +171,8 @@ bool testGameStartPayloadRoundTrip() {
             {{"player_id", 2}, {"player_name", "Two"}}
         })},
         {"board", makeValidBoard()},
-        {"turn_seconds", 60}
+        {"turn_seconds", 60},
+        {"room_id", 1001}
     };
     const auto parsed =
         bingo::protocol::GameStartNotification::fromJson(payload);
@@ -180,7 +181,8 @@ bool testGameStartPayloadRoundTrip() {
            parsed->currentPlayerId == 2 &&
            parsed->players.size() == 2 &&
            parsed->board.size() == 5 &&
-           parsed->turnSeconds == 60;
+           parsed->turnSeconds == 60 &&
+           parsed->roomId == 1001;
 }
 
 bool testGameStartRejectsMalformedBoard() {
