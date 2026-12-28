@@ -71,10 +71,11 @@ TcpConnection::TcpConnection(boost::asio::io_context& ioContext)
         : socket(std::move(acceptedSocket)),
           strand(boost::asio::make_strand(socket.get_executor())) {
     if (socket.is_open()) {
-        // Lets sendMessage enforce SEND_TIMEOUT on every platform.
-        boost::system::error_code ignored;
-        socket.non_blocking(true, ignored);
-        publishedState.store(State::Open);
+        // A failed mode change must not leave this connection in a state
+        // where synchronous I/O can block indefinitely. The constructor
+        // propagates the error; the socket is closed during unwinding.
+        socket.non_blocking(true);
+        publishedState.store(State::Open, std::memory_order_release);
     }
 }
 
