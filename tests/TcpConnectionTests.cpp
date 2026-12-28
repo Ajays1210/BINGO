@@ -97,10 +97,10 @@ int main() {
     std::atomic<int> additionalReceived{0};
     std::promise<boost::system::error_code> additionalReceivePromise;
     auto additionalReceiveFuture = additionalReceivePromise.get_future();
-    auto readAdditional = std::make_shared<std::function<void()>>();
-    *readAdditional = [&, readAdditional] {
+    std::function<void()> readAdditional;
+    readAdditional = [&] {
         connection->asyncReceiveMessage(
-            [&, readAdditional](const auto& error, auto message) {
+            [&](const auto& error, auto message) {
                 if (error) {
                     additionalReceivePromise.set_value(error);
                     return;
@@ -113,7 +113,7 @@ int main() {
                 if (++additionalReceived == 2) {
                     additionalReceivePromise.set_value({});
                 } else {
-                    (*readAdditional)();
+                    readAdditional();
                 }
             });
     };
@@ -122,7 +122,7 @@ int main() {
     connection->asyncReceiveMessage([&](const auto& error, auto message) {
         if (!error && message.requestId == 7) {
             ++received;
-            (*readAdditional)();
+            readAdditional();
         }
     });
     std::thread ioThread([&] { io.run(); });
