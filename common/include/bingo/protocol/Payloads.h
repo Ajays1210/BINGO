@@ -88,6 +88,23 @@ struct JoinRoomRequest {
     }
 };
 
+
+struct RematchRequest {
+    std::uint64_t roomId = 0;
+
+    static std::optional<RematchRequest> fromJson(
+        const nlohmann::json& payload
+    ) {
+        const auto roomId = detail::readUnsigned(payload, "room_id");
+        if (!roomId || *roomId == 0) return std::nullopt;
+        return RematchRequest{*roomId};
+    }
+
+    nlohmann::json toJson() const {
+        return {{"room_id", roomId}};
+    }
+};
+
 struct MakeMoveRequest {
     int number = 0;
 
