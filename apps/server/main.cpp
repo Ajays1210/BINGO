@@ -42,7 +42,7 @@ int main(int argc, char* argv[]) {
         );
 
         signals.async_wait(
-            [&server](
+            [&server, &signals, &discovery](
                 const boost::system::error_code& error,
                 int signal
             ) {
@@ -50,6 +50,11 @@ int main(int argc, char* argv[]) {
                     std::cout << "\nReceived shutdown signal: "
                               << signal << '\n';
 
+                    boost::system::error_code ignored;
+                    signals.cancel(ignored);
+                    if (discovery) {
+                        discovery->stop();
+                    }
                     server.stop();
                 }
             }
