@@ -538,7 +538,7 @@ void runIntegrationTest() {
         const Message restoredStart = receiveGameStart(resumedPlayerOne);
         verifyGameStart(restoredStart, playerOneId);
         require(
-            restoredStart.payload.at("board") == startOne.payload.at("board"),
+            restoredStart.payload.at("board") == playerOneState.payload.at("board"),
             "Reconnect did not restore the original player board"
         );
         require(
