@@ -16,6 +16,32 @@ void TcpServer::handleMove(
     const bingo::protocol::Message& request
 ) {
     const LockedRoom room = lockRoomOf(playerId);
+
+    if (room.id != 0) {
+        bool playerOffline = false;
+        {
+            std::lock_guard<std::mutex> lock(playersMutex);
+            for (const auto& roomPlayer : room.state->getPlayers()) {
+                if (roomPlayer.playerId != 0 &&
+                    disconnectedPlayers.count(roomPlayer.playerId) != 0) {
+                    playerOffline = true;
+                    break;
+                }
+            }
+        }
+
+        if (playerOffline) {
+            bingo::protocol::Message error;
+            error.type = bingo::protocol::MessageType::ERROR_MESSAGE;
+            error.requestId = request.requestId;
+            error.payload = bingo::protocol::ErrorResponse{
+                "The game is paused while the other player reconnects"
+            }.toJson();
+            sendToPlayer(playerId, error);
+            return;
+        }
+    }
+
     LobbyProtocolAdapter::HandleResult result;
 
     {
