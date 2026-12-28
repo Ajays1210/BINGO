@@ -124,6 +124,12 @@ void TcpServer::handleJoinRoom(
             {"max_players", Room::MAX_PLAYERS}
         };
 
+        // Deliver the joiner's correlated response before releasing the room
+        // lock. A concurrent room close must not overtake this response.
+        if (!sendToPlayer(playerId, result)) {
+            throw std::runtime_error("Failed to send room-join response");
+        }
+
         {
             std::lock_guard<std::mutex> lock(outputMutex);
             std::cout << "Player " << playerId
@@ -150,6 +156,10 @@ void TcpServer::handleJoinRoom(
             {"message",
              "Invalid room ID, room full, or you are already in a room"}
         };
+
+        if (!sendToPlayer(playerId, result)) {
+            throw std::runtime_error("Failed to send room-join error response");
+        }
     }
 }
 
