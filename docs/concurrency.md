@@ -53,8 +53,11 @@ runs.
 
 ## Output and shutdown
 
-`outputMutex` protects server console output. Do not nest it with room,
-player, or active-connection registry locks.
+`outputMutex` protects server console output. Do not nest it with registry
+mutexes such as `roomMembershipMutex`, `playersMutex`, or
+`activeConnectionsMutex`. A per-room mutex may remain held while logging a
+room event to preserve event ordering, but never acquire a registry mutex while
+holding `outputMutex`.
 
 The shutdown path first marks the server as stopping, closes the acceptor,
 snapshots registered and accepted connections, interrupts sockets, and then
