@@ -139,6 +139,53 @@ void runIdleClientTimeoutTest() {
     }
 }
 
+void runRepeatedConnectionLifecycleTest() {
+    boost::asio::io_context serverIo;
+    bingo::server::TcpServer server(serverIo, 0);
+    server.setTimeouts(10s, 30s, 30s);
+
+    std::exception_ptr serverException;
+    std::promise<void> finishedPromise;
+    auto finished = finishedPromise.get_future();
+
+    std::thread serverThread([&] {
+        try {
+            server.run();
+        }
+        catch (...) {
+            serverException = std::current_exception();
+        }
+        finishedPromise.set_value();
+    });
+
+    try {
+        for (int index = 0; index < 12; ++index) {
+            boost::asio::io_context clientIo;
+            TestConnection client(clientIo);
+            client.connect("127.0.0.1", server.getPort());
+            client.sendMessage(
+                makeConnectRequest("ReconnectCycle" + std::to_string(index))
+            );
+
+            const Message connected = client.receiveMessage(3s);
+            require(connected.type == MessageType::CONNECTED,
+                    "Reconnect cycle did not complete its handshake");
+
+            client.close();
+            std::this_thread::sleep_for(50ms);
+        }
+
+        stopServer(server, finished, serverThread, serverException);
+    }
+    catch (...) {
+        server.stop();
+        if (serverThread.joinable()) {
+            serverThread.join();
+        }
+        throw;
+    }
+}
+
 void runConnectionCapacityTest() {
     boost::asio::io_context serverIo;
     bingo::server::TcpServer server(serverIo, 0);
@@ -213,16 +260,16 @@ void runConnectionCapacityTest() {
 int main() {
     try {
         runTimeoutConfigurationValidationTest();
-        std::cout << "[PASS] Positive server timeout configuration
-";
+        std::cout << "[PASS] Positive server timeout configuration\n";
 
         runIdleClientTimeoutTest();
-        std::cout << "[PASS] Idle authenticated client cleanup
-";
+        std::cout << "[PASS] Idle authenticated client cleanup\n";
+
+        runRepeatedConnectionLifecycleTest();
+        std::cout << "[PASS] Repeated connect/disconnect cycles\n";
 
         runConnectionCapacityTest();
-        std::cout << "[PASS] Connection capacity and slot recovery
-";
+        std::cout << "[PASS] Connection capacity and slot recovery\n";
 
         std::cout << "\nAll server reliability tests passed.\n";
         return 0;
