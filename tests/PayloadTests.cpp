@@ -206,6 +206,43 @@ bool testGameOverPayloadRejectsWinnerOnTie() {
     });
 }
 
+bool testPlayerJoinedPayloadRoundTrip() {
+    const bingo::protocol::PlayerJoinedNotification notification{
+        "NewPlayer", true, 1001, 42
+    };
+    const auto parsed =
+        bingo::protocol::PlayerJoinedNotification::fromJson(
+            notification.toJson()
+        );
+
+    return parsed &&
+           parsed->playerName == notification.playerName &&
+           parsed->isSelf == notification.isSelf &&
+           parsed->roomId == notification.roomId &&
+           parsed->playerId == notification.playerId;
+}
+
+bool testPlayerJoinedRejectsInvalidOptionalIdentifiers() {
+    const auto invalidRoom = bingo::protocol::PlayerJoinedNotification::fromJson({
+        {"player_name", "NewPlayer"},
+        {"room_id", "1001"}
+    });
+    const auto zeroRoom = bingo::protocol::PlayerJoinedNotification::fromJson({
+        {"player_name", "NewPlayer"},
+        {"room_id", 0}
+    });
+    const auto negativePlayer = bingo::protocol::PlayerJoinedNotification::fromJson({
+        {"player_name", "NewPlayer"},
+        {"player_id", -1}
+    });
+    const auto floatingPlayer = bingo::protocol::PlayerJoinedNotification::fromJson({
+        {"player_name", "NewPlayer"},
+        {"player_id", 42.5}
+    });
+
+    return !invalidRoom && !zeroRoom && !negativePlayer && !floatingPlayer;
+}
+
 bool testPlayerDisconnectedPayload() {
     const auto parsed =
         bingo::protocol::PlayerDisconnectedNotification::fromJson({
@@ -258,6 +295,9 @@ int main() {
         {"TURN_SKIPPED payload", testTurnSkippedPayload},
         {"GAME_STATE payload", testGameStatePayload},
         {"GAME_OVER rejects winner on tie", testGameOverPayloadRejectsWinnerOnTie},
+        {"PLAYER_JOINED payload round trip", testPlayerJoinedPayloadRoundTrip},
+        {"PLAYER_JOINED rejects invalid optional identifiers",
+         testPlayerJoinedRejectsInvalidOptionalIdentifiers},
         {"PLAYER_DISCONNECTED payload", testPlayerDisconnectedPayload},
         {"REMATCH payload", testRematchPayload}
     };
