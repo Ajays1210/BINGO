@@ -173,7 +173,16 @@ Lobby::HandleResult Lobby::handle(
     const auto state = find(roomIdOf(playerId));
 
     if (!state) {
-        appendError("You are not in an active room");
+        if (request.type == bingo::protocol::MessageType::MAKE_MOVE) {
+            appendError("You are not in an active game");
+        }
+        else if (request.type == bingo::protocol::MessageType::REMATCH) {
+            appendError("Rematch is unavailable. The game may not be over.");
+        }
+        else {
+            appendError("You are not in an active room");
+        }
+
         return result;
     }
 
