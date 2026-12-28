@@ -16,6 +16,7 @@ using bingo::protocol::JoinRoomRequest;
 using bingo::protocol::MakeMoveRequest;
 using bingo::protocol::RoomSummaryResponse;
 using bingo::protocol::ErrorResponse;
+using bingo::protocol::MoveResultResponse;
 
 bool testConnectRequestRoundTrip() {
     const ConnectRequest request{"Player One"};
@@ -110,6 +111,20 @@ bool testErrorResponseRejectsNonStringMessage() {
     return !ErrorResponse::fromJson({{"message", 42}});
 }
 
+
+bool testMoveResultRoundTrip() {
+    const MoveResultResponse response{17};
+    const auto parsed = MoveResultResponse::fromJson(response.toJson());
+
+    return parsed && parsed->calledNumber == response.calledNumber;
+}
+
+bool testMoveResultRejectsOutOfRangeNumber() {
+    return !MoveResultResponse::fromJson({
+        {"called_number", std::numeric_limits<std::uint64_t>::max()}
+    });
+}
+
 } // namespace
 
 int main() {
@@ -137,7 +152,10 @@ int main() {
         {"ROOM summary rejects invalid counts", testRoomSummaryRejectsInvalidCounts},
         {"ERROR response round trip", testErrorResponseRoundTrip},
         {"ERROR response rejects non-string message",
-         testErrorResponseRejectsNonStringMessage}
+         testErrorResponseRejectsNonStringMessage},
+        {"MOVE_RESULT round trip", testMoveResultRoundTrip},
+        {"MOVE_RESULT rejects out-of-range number",
+         testMoveResultRejectsOutOfRangeNumber}
     };
 
     int passed = 0;
