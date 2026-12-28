@@ -170,6 +170,140 @@ Lobby::HandleResult Lobby::handle(
         result.outgoingMessages.push_back({playerId, std::move(error)});
     };
 
+    if (request.type == bingo::protocol::MessageType::CREATE_ROOM) {
+        const auto roomId = createRoom({playerId, playerName});
+
+        if (!roomId) {
+            appendError(
+                "You are already in a room or room creation failed"
+            );
+            return result;
+        }
+
+        bingo::protocol::Message response;
+        response.type = bingo::protocol::MessageType::ROOM_CREATED;
+        response.requestId = request.requestId;
+        response.payload = {
+            {"status", "success"},
+            {"message", "Room created successfully"},
+            {"room_id", *roomId},
+            {"player_id", playerId},
+            {"player_count", 1},
+            {"max_players", Room::MAX_PLAYERS}
+        };
+        result.outgoingMessages.push_back({
+            playerId, std::move(response)
+        });
+        return result;
+    }
+
+    if (request.type == bingo::protocol::MessageType::JOIN_ROOM) {
+        const auto joinRequest =
+            bingo::protocol::JoinRoomRequest::fromJson(request.payload);
+
+        if (!joinRequest || !joinRoom(
+                joinRequest->roomId, {playerId, playerName})) {
+            appendError(
+                "Invalid room ID, room full, or you are already in a room"
+            );
+            return result;
+        }
+
+        const auto joinedRoom = find(joinRequest->roomId);
+        if (!joinedRoom) {
+            appendError("The room is no longer available");
+            return result;
+        }
+
+        bingo::protocol::Message response;
+        response.type = bingo::protocol::MessageType::ROOM_JOINED;
+        response.requestId = request.requestId;
+        response.payload = {
+            {"status", "success"},
+            {"message", "Joined room successfully"},
+            {"room_id", joinRequest->roomId},
+            {"player_id", playerId},
+            {"player_count", joinedRoom->getPlayerCount()},
+            {"max_players", Room::MAX_PLAYERS}
+        };
+        result.outgoingMessages.push_back({
+            playerId, std::move(response)
+        });
+
+        for (const auto& roomPlayer : joinedRoom->getPlayers()) {
+            if (roomPlayer.playerId == playerId) {
+                continue;
+            }
+
+            bingo::protocol::Message notice;
+            notice.type = bingo::protocol::MessageType::PLAYER_JOINED;
+            notice.payload = {
+                {"room_id", joinRequest->roomId},
+                {"player_id", playerId},
+                {"player_name", playerName},
+                {"is_self", false}
+            };
+            result.outgoingMessages.push_back({
+                roomPlayer.playerId, notice
+            });
+
+            notice.payload["is_self"] = true;
+            result.outgoingMessages.push_back({
+                playerId, std::move(notice)
+            });
+            break;
+        }
+
+        return result;
+    }
+
+    if (request.type == bingo::protocol::MessageType::PLAYER_READY) {
+        if (!setReady(playerId)) {
+            appendError(
+                "Cannot mark ready: room missing, room not full, or already ready"
+            );
+            return result;
+        }
+
+        const auto readyRoom = find(roomIdOf(playerId));
+        if (!readyRoom) {
+            appendError("The room is no longer available");
+            return result;
+        }
+
+        for (const auto& roomPlayer : readyRoom->getPlayers()) {
+            bingo::protocol::Message readyMessage;
+            readyMessage.type = bingo::protocol::MessageType::PLAYER_READY;
+            readyMessage.requestId =
+                roomPlayer.playerId == playerId ? request.requestId : 0;
+            readyMessage.payload = {
+                {"room_id", readyRoom->getRoomId()},
+                {"player_id", playerId},
+                {"player_name", playerName},
+                {"ready", true}
+            };
+            result.outgoingMessages.push_back({
+                roomPlayer.playerId, std::move(readyMessage)
+            });
+        }
+
+        if (readyRoom->game) {
+            for (const auto& roomPlayer : readyRoom->getPlayers()) {
+                result.outgoingMessages.push_back({
+                    roomPlayer.playerId,
+                    makeGameStartMessage(
+                        *readyRoom, roomPlayer, *readyRoom->game, turnSeconds
+                    )
+                });
+            }
+
+            result.updateTurnClock = true;
+            result.turnClockRunning = true;
+        }
+
+        return result;
+    }
+
     const auto state = find(roomIdOf(playerId));
 
     if (!state) {
