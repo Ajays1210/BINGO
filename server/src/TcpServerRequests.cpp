@@ -26,6 +26,7 @@ void TcpServer::processClientRequest(
     }
     else if (request.type == bingo::protocol::MessageType::JOIN_ROOM) {
         handleJoinRoom(playerId, playerName, request, result);
+        return;
     }
     else if (request.type == bingo::protocol::MessageType::PLAYER_READY) {
         handlePlayerReady(playerId, playerName, request);
