@@ -28,7 +28,8 @@ void TcpServer::handleLobbyRequest(
             locked = lockRoomById(joinRequest->roomId);
         }
     }
-    else if (request.type == bingo::protocol::MessageType::PLAYER_READY) {
+    else if (request.type == bingo::protocol::MessageType::PLAYER_READY ||
+             request.type == bingo::protocol::MessageType::LEAVE_ROOM) {
         locked = lockRoomOf(playerId);
     }
 
@@ -70,6 +71,17 @@ void TcpServer::handleLobbyRequest(
         restartTurnClock(locked, result.turnClockRunning);
     }
 
+    if (result.resetIdlePlayerId != 0) {
+        std::lock_guard<std::mutex> lock(playersMutex);
+        const auto it = clientSessions.find(result.resetIdlePlayerId);
+
+        if (it != clientSessions.end()) {
+            it->second->lastActive.store(
+                std::chrono::steady_clock::now().time_since_epoch().count()
+            );
+        }
+    }
+
     if (!succeeded) {
         return;
     }
@@ -98,6 +110,10 @@ void TcpServer::handleLobbyRequest(
             std::cout << "Both players are ready. Game started in Room "
                       << locked.id << ".\n";
         }
+    }
+    else if (request.type == bingo::protocol::MessageType::LEAVE_ROOM) {
+        std::cout << "Room " << locked.id << " closed: Player "
+                  << playerId << " left the room.\\n";
     }
 }
 
