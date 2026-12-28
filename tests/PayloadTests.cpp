@@ -279,6 +279,24 @@ bool testPlayerDisconnectedPayload() {
     return parsed && parsed->message == "Opponent left";
 }
 
+bool testRematchRequestAcceptsOptionalRoomId() {
+    const auto omitted = bingo::protocol::RematchRequest::fromJson({});
+    const auto included =
+        bingo::protocol::RematchRequest::fromJson({{"room_id", 1001}});
+    return omitted && !omitted->roomId && included &&
+           included->roomId == 1001 &&
+           bingo::protocol::RematchRequest::fromJson(included->toJson())
+               ->roomId == 1001;
+}
+
+bool testRematchRequestRejectsMalformedRoomId() {
+    return !bingo::protocol::RematchRequest::fromJson(nullptr) &&
+           !bingo::protocol::RematchRequest::fromJson({{"room_id", 0}}) &&
+           !bingo::protocol::RematchRequest::fromJson({{"room_id", -1}}) &&
+           !bingo::protocol::RematchRequest::fromJson({{"room_id", 1.5}}) &&
+           !bingo::protocol::RematchRequest::fromJson({{"room_id", "1001"}});
+}
+
 bool testRematchPayload() {
     const auto parsed =
         bingo::protocol::RematchNotification::fromJson({
@@ -286,7 +304,6 @@ bool testRematchPayload() {
         });
     return parsed && parsed->status == "waiting";
 }
-
 } // namespace
 
 int main() {
@@ -333,7 +350,11 @@ int main() {
         {"PLAYER_JOINED rejects invalid optional identifiers",
          testPlayerJoinedRejectsInvalidOptionalIdentifiers},
         {"PLAYER_DISCONNECTED payload", testPlayerDisconnectedPayload},
-        {"REMATCH payload", testRematchPayload}
+        {"REMATCH request accepts optional room ID",
+         testRematchRequestAcceptsOptionalRoomId},
+        {"REMATCH request rejects malformed room ID",
+         testRematchRequestRejectsMalformedRoomId},
+        {"REMATCH notification payload", testRematchPayload}
     };
 
     int passed = 0;
