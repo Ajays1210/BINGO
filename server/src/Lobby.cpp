@@ -7,9 +7,9 @@ std::optional<std::uint64_t> Lobby::createRoom(const RoomPlayer& player) {
         return std::nullopt;
     }
 
-    auto state = std::make_shared<RoomState>(nextRoomId);
+    auto state = std::make_shared<Room>(nextRoomId);
 
-    if (!state->room.addPlayer(player)) {
+    if (!state->addPlayer(player)) {
         return std::nullopt;
     }
 
@@ -115,7 +115,7 @@ std::uint64_t Lobby::roomIdOf(std::uint64_t playerId) const {
     return it == playerRooms.end() ? 0 : it->second;
 }
 
-std::shared_ptr<RoomState> Lobby::find(std::uint64_t roomId) const {
+std::shared_ptr<Room> Lobby::find(std::uint64_t roomId) const {
     const auto it = roomsById.find(roomId);
     return it == roomsById.end() ? nullptr : it->second;
 }
