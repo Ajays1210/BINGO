@@ -8,11 +8,28 @@
 #include <chrono>
 #include <cstdint>
 #include <memory>
+#include <random>
+#include <sstream>
+#include <iomanip>
 #include <mutex>
 #include <stdexcept>
 #include <string>
 
 namespace bingo::server {
+namespace {
+
+std::string createResumeToken() {
+    std::random_device random;
+    std::ostringstream token;
+    token << std::hex << std::setfill('0');
+    for (int i = 0; i < 8; ++i) {
+        token << std::setw(8) << random();
+    }
+    return token.str();
+}
+
+} // namespace
+
 
 void TcpServer::handleClient(
     std::shared_ptr<bingo::network::TcpConnection> client
@@ -137,7 +154,9 @@ void TcpServer::handleConnect(
         throw std::runtime_error("Server is shutting down");
     }
 
-    const std::uint64_t playerId = nextPlayerId.fetch_add(1);
+    std::uint64_t playerId = 0;
+    std::string resumeToken;
+    bool resumed = false;
     auto session = std::make_shared<ClientSession>();
     session->connection = context->connection;
     session->lastActive.store(
@@ -151,14 +170,36 @@ void TcpServer::handleConnect(
             throw std::runtime_error("Server is shutting down");
         }
 
-        players.emplace(playerId, playerName);
-        clientSessions.emplace(playerId, session);
-        playerContexts.emplace(playerId, context);
-        connectedPlayers = players.size();
+        if (connectRequest->resumeToken) {
+            const auto tokenIt = resumeTokens.find(*connectRequest->resumeToken);
+            if (tokenIt == resumeTokens.end() ||
+                tokenIt->second.expiresAt <= std::chrono::steady_clock::now()) {
+                throw std::runtime_error("Resume token is invalid or expired");
+            }
+            playerId = tokenIt->second.playerId;
+            const auto playerIt = players.find(playerId);
+            if (playerIt == players.end() || playerIt->second != playerName ||
+                clientSessions.count(playerId) != 0) {
+                throw std::runtime_error("Player session cannot be resumed");
+            }
+            resumeTokens.erase(tokenIt);
+            resumed = true;
+        } else {
+            playerId = nextPlayerId.fetch_add(1);
+            players.emplace(playerId, playerName);
+        }
+
+        do {
+            resumeToken = createResumeToken();
+        } while (resumeTokens.count(resumeToken) != 0);
+        clientSessions[playerId] = session;
+        playerContexts[playerId] = context;
+        connectedPlayers = clientSessions.size();
     }
 
     context->playerId = playerId;
     context->playerName = playerName;
+    context->resumeToken = resumeToken;
     context->authenticated = true;
 
     context->handshakeTimer.cancel();
@@ -176,7 +217,10 @@ void TcpServer::handleConnect(
         playerId,
         playerName,
         "success",
-        "Connected to BINGO Server"
+        resumed ? "Reconnected to your previous BINGO session"
+                : "Connected to BINGO Server",
+        resumeToken,
+        resumed
     }.toJson();
 
     context->connection->asyncSendMessage(
