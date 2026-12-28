@@ -5,22 +5,11 @@
 
 #include <exception>
 #include <iostream>
-#include <thread>
 #include <vector>
 
 namespace bingo::server {
 
 using Clock = std::chrono::steady_clock;
-
-void TcpServer::setTimeouts(
-    std::chrono::milliseconds turn,
-    std::chrono::milliseconds idle,
-    std::chrono::milliseconds waiting
-) {
-    turnTimeout = turn;
-    idleTimeout = idle;
-    waitingTimeout = waiting;
-}
 
 TcpServer::LockedRoom TcpServer::lockRoomOf(std::uint64_t playerId) {
     while (true) {
@@ -96,21 +85,6 @@ void TcpServer::restartTurnClock(const LockedRoom& room, bool running) {
     }
 }
 
-void TcpServer::runTimers() {
-    while (!stopping.load()) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
-
-        try {
-            skipExpiredTurns();
-            closeIdleClients();
-        }
-        catch (const std::exception& exception) {
-            std::lock_guard<std::mutex> lock(outputMutex);
-            std::cerr << "Timer error: " << exception.what() << '\n';
-        }
-    }
-}
-
 void TcpServer::skipExpiredTurns() {
     std::vector<std::uint64_t> expiredPlayers;
 
@@ -169,17 +143,13 @@ void TcpServer::skipExpiredTurns() {
 }
 
 void TcpServer::closeIdleClients() {
-    // Players in a room with no game yet are waiting for each other,
-    // so they get the longer waiting limit.
     std::unordered_set<std::uint64_t> waiting;
-
     {
         std::lock_guard<std::mutex> lock(roomMembershipMutex);
         waiting = lobby.waitingPlayers();
     }
 
-    std::vector<std::shared_ptr<ClientSession>> idle;
-
+    std::vector<std::shared_ptr<ClientContext>> idle;
     {
         std::lock_guard<std::mutex> lock(playersMutex);
         const auto now = Clock::now().time_since_epoch();
@@ -190,14 +160,18 @@ void TcpServer::closeIdleClients() {
             const Clock::duration lastActive{session->lastActive.load()};
 
             if (now - lastActive > limit) {
-                idle.push_back(session);
+                const auto contextIt = playerContexts.find(playerId);
+                if (contextIt != playerContexts.end()) {
+                    if (auto context = contextIt->second.lock()) {
+                        idle.push_back(std::move(context));
+                    }
+                }
             }
         }
     }
 
-    for (const auto& session : idle) {
-        // The client's own thread sees the closed socket and cleans up.
-        session->connection->shutdown();
+    for (const auto& context : idle) {
+        closeClient(context, "idle timeout expired");
     }
 }
 
