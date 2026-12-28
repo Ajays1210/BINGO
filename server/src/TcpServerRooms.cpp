@@ -109,6 +109,21 @@ void TcpServer::skipExpiredTurns() {
             continue;
         }
 
+        bool roomHasDisconnectedPlayer = false;
+        {
+            std::lock_guard<std::mutex> lock(playersMutex);
+            for (const auto& player : room.state->getPlayers()) {
+                if (player.playerId != 0 &&
+                    disconnectedPlayers.count(player.playerId) != 0) {
+                    roomHasDisconnectedPlayer = true;
+                    break;
+                }
+            }
+        }
+        if (roomHasDisconnectedPlayer) {
+            continue;
+        }
+
         std::vector<std::uint64_t> recipients;
         bingo::protocol::Message message;
         message.type = bingo::protocol::MessageType::TURN_SKIPPED;
