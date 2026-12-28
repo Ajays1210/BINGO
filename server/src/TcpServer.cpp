@@ -289,9 +289,22 @@ void TcpServer::run() {
                 continue;
             }
 
-            auto client = std::make_shared<bingo::network::TcpConnection>(
-                std::move(*socket)
-            );
+            std::shared_ptr<bingo::network::TcpConnection> client;
+
+            try {
+                client = std::make_shared<bingo::network::TcpConnection>(
+                    std::move(*socket)
+                );
+            }
+            catch (const boost::system::system_error& socketError) {
+                // A socket-option failure affects only this accepted client.
+                // TcpConnection closes the moved socket during construction
+                // unwinding, so keep the accept loop alive for later clients.
+                std::lock_guard<std::mutex> lock(outputMutex);
+                std::cerr << "Failed to configure accepted client socket: "
+                          << socketError.what() << '\n';
+                continue;
+            }
 
             {
                 std::lock_guard<std::mutex> lock(activeConnectionsMutex);
