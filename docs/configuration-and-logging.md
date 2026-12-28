@@ -15,6 +15,7 @@ Runtime defaults are defined in
 | `turnTimeout` | 60 seconds | Time allowed for a player's turn |
 | `idleTimeout` | 10 minutes | Maximum idle period for an authenticated client |
 | `waitingTimeout` | 30 minutes | Maximum idle period for a player waiting in a room |
+| `reconnectGracePeriod` | 60 seconds | Planned window for reclaiming a disconnected in-memory session |
 | `maintenanceInterval` | 100 milliseconds | Frequency of timeout and turn maintenance checks |
 
 The command line supports an optional TCP port and retains the original
@@ -62,6 +63,6 @@ synchronization.
 ## Regression tests
 
 - `ServerConfigTests` verifies defaults and rejects invalid connection and
-  timeout values.
+  timeout values, including the reconnect grace period.
 - `LoggerTests` verifies timestamps, severity labels, and atomic output from
   concurrent logging threads.
