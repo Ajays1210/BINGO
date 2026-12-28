@@ -21,8 +21,7 @@ TcpServer::TcpServer(
               port
           )
       ),
-      maintenanceTimer(context),
-      shutdownHook(std::move(shutdownAction)) {
+      maintenanceTimer(context) {
 }
 
 std::uint16_t TcpServer::getPort() const {
