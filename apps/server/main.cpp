@@ -8,7 +8,6 @@
 #include <exception>
 #include <iostream>
 #include <optional>
-#include <thread>
 
 int main(int argc, char* argv[]) {
     std::uint16_t port = 4000;
@@ -43,7 +42,7 @@ int main(int argc, char* argv[]) {
         );
 
         signals.async_wait(
-            [&server](
+            [&server, &signals, &discovery](
                 const boost::system::error_code& error,
                 int signal
             ) {
@@ -51,35 +50,19 @@ int main(int argc, char* argv[]) {
                     std::cout << "\nReceived shutdown signal: "
                               << signal << '\n';
 
+                    boost::system::error_code ignored;
+                    signals.cancel(ignored);
+                    if (discovery) {
+                        discovery->stop();
+                    }
                     server.stop();
                 }
             }
         );
 
-        // Run the signal handler on a separate thread.
-        std::thread signalThread([&ioContext]() {
-            ioContext.run();
-        });
-
-        try {
-            server.run();
-        }
-        catch (...) {
-            ioContext.stop();
-
-            if (signalThread.joinable()) {
-                signalThread.join();
-            }
-
-            throw;
-        }
-
-        // Stop the signal-processing thread.
-        ioContext.stop();
-
-        if (signalThread.joinable()) {
-            signalThread.join();
-        }
+        // The server, discovery responder, and signal handler share one
+        // asynchronous event loop. No auxiliary server thread is required.
+        server.run();
     }
     catch (const std::exception& exception) {
         std::cerr << "Server error: "

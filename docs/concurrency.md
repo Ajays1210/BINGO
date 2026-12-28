@@ -1,8 +1,22 @@
 # Concurrency and Locking Notes
 
-This document records the synchronization contract used by the BINGO server and
-terminal client. Keep these rules in mind when adding handlers or changing room
-lifecycle behavior.
+This document records the synchronization contract used by the BINGO server
+and terminal client.
+
+## Server event loop
+
+The server uses one Boost.Asio `io_context` event loop for asynchronous
+accept, client reads and writes, handshake deadlines, turn deadlines, idle
+timeouts, LAN discovery, and process signals.
+
+There is no thread-per-client model and no separate timer thread. Each
+connection has a `ClientContext` that owns its handshake timer and
+authentication state. A client read is started again only after its previous
+read callback has completed. `TcpConnection` serializes socket operations on
+its own Asio strand and queues writes in submission order.
+
+Keep callbacks short. Do not add blocking socket operations, sleeps, or waits
+for futures to server event-loop handlers.
 
 ## Server room state
 
@@ -12,10 +26,10 @@ synchronization.
 Each `RoomState` has two synchronization layers:
 
 - `RoomState::mutex` serializes operations and the order in which room
-  lifecycle notifications are published.
-- `TcpServer::roomMembershipMutex` protects the `Lobby` maps and
-  mutable room members, including player membership, readiness, game state,
-  rematch votes, and the turn deadline.
+  lifecycle notifications are prepared.
+- `TcpServer::roomMembershipMutex` protects the `Lobby` maps and mutable
+  room members, including player membership, readiness, game state, rematch
+  votes, and the turn deadline.
 
 **Lock order:** acquire the room mutex first, then acquire
 `roomMembershipMutex`. Never wait for a room mutex while holding
@@ -32,36 +46,35 @@ the requesting player has not joined yet. Both helpers:
    state object.
 5. Return the locked room only after successful revalidation.
 
-Hold the room mutex while applying a room event and preparing/publishing its
-associated notifications. Do not retain references into `Lobby` after
-releasing the appropriate lock.
+Hold the room mutex while applying a room event and preparing its associated
+notifications. Do not retain references into `Lobby` after releasing the
+appropriate lock.
 
 ## Player sessions and connections
 
-`players` and `clientSessions` are protected together by
-`playersMutex`. Copy the required `shared_ptr<ClientSession>` while
-holding that mutex, then release it before acquiring a session's `sendMutex`.
+`players`, `clientSessions`, and `playerContexts` are protected together by
+`playersMutex`. Copy the required shared pointer while holding that mutex,
+then release it before scheduling a connection operation.
 
-`ClientSession::sendMutex` serializes writes and registered-session close
-operations. Do not acquire `playersMutex` while holding a session send
-mutex.
+All server sends use `TcpConnection::asyncSendMessage`. The connection's
+strand queues writes in order; server code must not add a second synchronous
+write path or hold registry locks while waiting for network I/O.
 
 `activeConnectionsMutex` protects only the accepted-connection registry.
-Take a snapshot under the mutex and call socket shutdown/close operations after
+Take a snapshot under the mutex and schedule asynchronous closes after
 releasing it. This avoids holding the registry lock while connection cleanup
-runs.
+callbacks run.
 
 ## Output and shutdown
 
 `outputMutex` protects server console output. Do not nest it with registry
 mutexes such as `roomMembershipMutex`, `playersMutex`, or
-`activeConnectionsMutex`. A per-room mutex may remain held while logging a
-room event to preserve event ordering, but never acquire a registry mutex while
-holding `outputMutex`.
+`activeConnectionsMutex`.
 
-The shutdown path first marks the server as stopping, closes the acceptor,
-snapshots registered and accepted connections, interrupts sockets, and then
-joins worker threads after releasing the thread-container mutex.
+The shutdown path marks the server as stopping, posts acceptor and maintenance
+timer cancellation to the event loop, snapshots accepted connections, and
+requests asynchronous close. Connection callbacks perform session and room
+cleanup. No client threads are joined.
 
 ## Client message and terminal state
 
@@ -86,3 +99,4 @@ The CI suite should continue to cover:
 - Disconnect during a pending rematch.
 - Server shutdown with registered and incomplete-handshake clients.
 - Client notification delivery and waiter release.
+- Asynchronous connection close while reads or writes are outstanding.

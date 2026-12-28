@@ -8,6 +8,7 @@ on:
       - review/complete-priority-fixes
       - review/accepted-socket-error-handling
       - review/architecture-refactor
+      - review/async-server-typed-payloads
   pull_request:
     branches:
       - v2

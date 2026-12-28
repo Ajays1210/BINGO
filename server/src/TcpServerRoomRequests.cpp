@@ -88,19 +88,23 @@ void TcpServer::handleLobbyRequest(
 
     std::lock_guard<std::mutex> lock(outputMutex);
 
-    if (request.type == bingo::protocol::MessageType::CREATE_ROOM) {
+    if (request.type == bingo::protocol::MessageType::CREATE_ROOM ||
+        request.type == bingo::protocol::MessageType::JOIN_ROOM) {
+        const auto summary =
+            bingo::protocol::RoomSummaryResponse::fromJson(
+                result.outgoingMessages.front().message.payload
+            );
+        if (!summary) {
+            throw std::runtime_error(
+                "Lobby generated an invalid room summary response"
+            );
+        }
+
         std::cout << "Player " << playerId
-                  << " created Room "
-                  << result.outgoingMessages.front().message.payload.at("room_id")
-                         .get<std::uint64_t>()
-                  << ".\n";
-    }
-    else if (request.type == bingo::protocol::MessageType::JOIN_ROOM) {
-        std::cout << "Player " << playerId
-                  << " joined Room "
-                  << result.outgoingMessages.front().message.payload.at("room_id")
-                         .get<std::uint64_t>()
-                  << ".\n";
+                  << (request.type == bingo::protocol::MessageType::CREATE_ROOM
+                          ? " created Room "
+                          : " joined Room ")
+                  << summary->roomId << ".\n";
     }
     else if (request.type == bingo::protocol::MessageType::PLAYER_READY) {
         std::cout << "Player " << playerId << " is ready in Room "

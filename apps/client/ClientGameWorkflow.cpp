@@ -1,6 +1,7 @@
 #include "ClientGameWorkflow.h"
 #include "ClientInput.h"
 #include "ClientRequests.h"
+#include "bingo/protocol/Payloads.h"
 #include "bingo/platform/TerminalInput.h"
 #include <charconv>
 #include <iostream>
@@ -115,9 +116,8 @@ GameWorkflowResult runGameWorkflow(ClientSession& session) {
                     bingo::protocol::MessageType::MAKE_MOVE;
 
                 moveRequest.requestId = requestId++;
-                moveRequest.payload = {
-                    {"number", number}
-                };
+                moveRequest.payload =
+                    bingo::protocol::MakeMoveRequest{number}.toJson();
 
                 sendAsyncAndWait(connection, moveRequest);
 
@@ -152,10 +152,14 @@ GameWorkflowResult runGameWorkflow(ClientSession& session) {
                         bingo::platform::TerminalInput::outputMutex()
                     );
 
+                    const auto error =
+                        bingo::protocol::ErrorResponse::fromJson(
+                            moveResponse.payload
+                        );
                     std::cout << "\nMove rejected!\n";
                     std::cout << "Reason: "
-                              << moveResponse.payload.at("message")
-                                     .get<std::string>()
+                              << (error ? error->message
+                                        : "Invalid error response")
                               << '\n';
 
                     continue;
@@ -168,6 +172,14 @@ GameWorkflowResult runGameWorkflow(ClientSession& session) {
                     );
                 }
 
+                const auto moveResult =
+                    bingo::protocol::MoveResultResponse::fromJson(
+                        moveResponse.payload
+                    );
+                if (!moveResult) {
+                    throw std::runtime_error("Invalid MOVE_RESULT response");
+                }
+
                 {
                     std::lock_guard<std::mutex> outputLock(
                         bingo::platform::TerminalInput::outputMutex()
@@ -175,8 +187,7 @@ GameWorkflowResult runGameWorkflow(ClientSession& session) {
 
                     std::cout << "\nMove accepted!\n";
                     std::cout << "Number called: "
-                              << moveResponse.payload.at("called_number")
-                                     .get<int>()
+                              << moveResult->calledNumber
                               << '\n';
                 }
 

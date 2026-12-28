@@ -14,6 +14,9 @@ using bingo::protocol::ConnectRequest;
 using bingo::protocol::ConnectedResponse;
 using bingo::protocol::JoinRoomRequest;
 using bingo::protocol::MakeMoveRequest;
+using bingo::protocol::RoomSummaryResponse;
+using bingo::protocol::ErrorResponse;
+using bingo::protocol::MoveResultResponse;
 
 bool testConnectRequestRoundTrip() {
     const ConnectRequest request{"Player One"};
@@ -78,6 +81,147 @@ bool testConnectedResponseRejectsZeroPlayerId() {
     });
 }
 
+
+bool testRoomSummaryRoundTrip() {
+    const RoomSummaryResponse response{1001, 2, 2};
+    const auto parsed = RoomSummaryResponse::fromJson(response.toJson());
+
+    return parsed &&
+           parsed->roomId == response.roomId &&
+           parsed->playerCount == response.playerCount &&
+           parsed->maxPlayers == response.maxPlayers;
+}
+
+bool testRoomSummaryRejectsInvalidCounts() {
+    return !RoomSummaryResponse::fromJson({
+        {"room_id", 1001},
+        {"player_count", 3},
+        {"max_players", 2}
+    });
+}
+
+bool testErrorResponseRoundTrip() {
+    const ErrorResponse response{"Room is full"};
+    const auto parsed = ErrorResponse::fromJson(response.toJson());
+
+    return parsed && parsed->message == response.message;
+}
+
+bool testErrorResponseRejectsNonStringMessage() {
+    return !ErrorResponse::fromJson({{"message", 42}});
+}
+
+
+bool testMoveResultRoundTrip() {
+    const MoveResultResponse response{17};
+    const auto parsed = MoveResultResponse::fromJson(response.toJson());
+
+    return parsed && parsed->calledNumber == response.calledNumber;
+}
+
+bool testMoveResultRejectsOutOfRangeNumber() {
+    return !MoveResultResponse::fromJson({
+        {"called_number", std::numeric_limits<std::uint64_t>::max()}
+    });
+}
+
+
+nlohmann::json makeValidBoard() {
+    return {
+        {1, 2, 3, 4, 5},
+        {6, 7, 8, 9, 10},
+        {11, 12, 13, 14, 15},
+        {16, 17, 18, 19, 20},
+        {21, 22, 23, 24, 25}
+    };
+}
+
+bool testGameStartPayloadRoundTrip() {
+    const nlohmann::json payload = {
+        {"player_id", 1},
+        {"current_player_id", 2},
+        {"players", nlohmann::json::array({
+            {{"player_id", 1}, {"player_name", "One"}},
+            {{"player_id", 2}, {"player_name", "Two"}}
+        })},
+        {"board", makeValidBoard()},
+        {"turn_seconds", 60}
+    };
+    const auto parsed =
+        bingo::protocol::GameStartNotification::fromJson(payload);
+
+    return parsed && parsed->playerId == 1 &&
+           parsed->currentPlayerId == 2 &&
+           parsed->players.size() == 2 &&
+           parsed->board.size() == 5 &&
+           parsed->turnSeconds == 60;
+}
+
+bool testGameStartRejectsMalformedBoard() {
+    auto payload = nlohmann::json{
+        {"player_id", 1},
+        {"current_player_id", 1},
+        {"players", nlohmann::json::array({
+            {{"player_id", 1}, {"player_name", "One"}},
+            {{"player_id", 2}, {"player_name", "Two"}}
+        })},
+        {"board", {{1, 2}, {3, 4}}},
+    };
+    return !bingo::protocol::GameStartNotification::fromJson(payload);
+}
+
+bool testTurnSkippedPayload() {
+    const auto parsed =
+        bingo::protocol::TurnSkippedNotification::fromJson(
+            {{"next_player_id", 2}}
+        );
+    return parsed && parsed->nextPlayerId == 2;
+}
+
+bool testGameStatePayload() {
+    const nlohmann::json payload = {
+        {"caller_player_id", 1},
+        {"called_number", 12},
+        {"next_player_id", 2},
+        {"completed_lines", 3},
+        {"game_over", false},
+        {"board", makeValidBoard()},
+        {"number_history", {12, 4, 8}}
+    };
+    const auto parsed =
+        bingo::protocol::GameStateNotification::fromJson(payload);
+
+    return parsed && parsed->callerPlayerId == 1 &&
+           parsed->calledNumber == 12 &&
+           parsed->nextPlayerId == 2 &&
+           parsed->completedLines == 3 &&
+           !parsed->gameOver &&
+           parsed->numberHistory.size() == 3;
+}
+
+bool testGameOverPayloadRejectsWinnerOnTie() {
+    return !bingo::protocol::GameOverNotification::fromJson({
+        {"tie", true},
+        {"winner_id", 2}
+    });
+}
+
+bool testPlayerDisconnectedPayload() {
+    const auto parsed =
+        bingo::protocol::PlayerDisconnectedNotification::fromJson({
+            {"message", "Opponent left"}
+        });
+    return parsed && parsed->message == "Opponent left";
+}
+
+bool testRematchPayload() {
+    const auto parsed =
+        bingo::protocol::RematchNotification::fromJson({
+            {"status", "waiting"}
+        });
+    return parsed && parsed->status == "waiting";
+}
+
 } // namespace
 
 int main() {
@@ -100,7 +244,22 @@ int main() {
          testMoveRequestRejectsFloatingPoint},
         {"CONNECTED response round trip", testConnectedResponseRoundTrip},
         {"CONNECTED response rejects zero player ID",
-         testConnectedResponseRejectsZeroPlayerId}
+         testConnectedResponseRejectsZeroPlayerId},
+        {"ROOM summary round trip", testRoomSummaryRoundTrip},
+        {"ROOM summary rejects invalid counts", testRoomSummaryRejectsInvalidCounts},
+        {"ERROR response round trip", testErrorResponseRoundTrip},
+        {"ERROR response rejects non-string message",
+         testErrorResponseRejectsNonStringMessage},
+        {"MOVE_RESULT round trip", testMoveResultRoundTrip},
+        {"MOVE_RESULT rejects out-of-range number",
+         testMoveResultRejectsOutOfRangeNumber},
+        {"GAME_START payload", testGameStartPayloadRoundTrip},
+        {"GAME_START rejects malformed board", testGameStartRejectsMalformedBoard},
+        {"TURN_SKIPPED payload", testTurnSkippedPayload},
+        {"GAME_STATE payload", testGameStatePayload},
+        {"GAME_OVER rejects winner on tie", testGameOverPayloadRejectsWinnerOnTie},
+        {"PLAYER_DISCONNECTED payload", testPlayerDisconnectedPayload},
+        {"REMATCH payload", testRematchPayload}
     };
 
     int passed = 0;

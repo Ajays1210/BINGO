@@ -1,4 +1,5 @@
 #include "ClientRoomWorkflow.h"
+#include "bingo/protocol/Payloads.h"
 #include "ClientInput.h"
 #include "ClientRequests.h"
 #include <charconv>
@@ -175,9 +176,8 @@ RoomWorkflowResult runRoomWorkflow(ClientSession& session) {
                 request.type =
                     bingo::protocol::MessageType::JOIN_ROOM;
 
-                request.payload = {
-                    {"room_id", roomId}
-                };
+                request.payload =
+                    bingo::protocol::JoinRoomRequest{roomId}.toJson();
             }
             else if (inRoom && choice == 1) {
                 request.type =
@@ -205,10 +205,15 @@ RoomWorkflowResult runRoomWorkflow(ClientSession& session) {
             if (response.type ==
                 bingo::protocol::MessageType::ERROR_MESSAGE) {
 
+                const auto error =
+                    bingo::protocol::ErrorResponse::fromJson(
+                        response.payload
+                    );
+
                 std::cout << "\nRequest failed!\n";
                 std::cout << "Reason: "
-                          << response.payload.at("message")
-                                 .get<std::string>()
+                          << (error ? error->message
+                                    : "Invalid error response")
                           << '\n';
 
                 continue;
@@ -236,10 +241,6 @@ RoomWorkflowResult runRoomWorkflow(ClientSession& session) {
                     messageQueue.setPhase(ClientPhase::InRoom);
                 }
 
-                currentRoomId =
-                    response.payload.at("room_id")
-                        .get<std::uint64_t>();
-
                 std::cout << "\nRoom created successfully!\n";
             }
             else if (response.type ==
@@ -247,10 +248,6 @@ RoomWorkflowResult runRoomWorkflow(ClientSession& session) {
 
                 inRoom = true;
                 messageQueue.setPhase(ClientPhase::InRoom);
-
-                currentRoomId =
-                    response.payload.at("room_id")
-                        .get<std::uint64_t>();
 
                 std::cout << "\nJoined room successfully!\n";
             }
@@ -287,15 +284,23 @@ RoomWorkflowResult runRoomWorkflow(ClientSession& session) {
                 );
             }
 
-            std::cout << "Room ID: " << currentRoomId << '\n';
+            const auto roomSummary =
+                bingo::protocol::RoomSummaryResponse::fromJson(
+                    response.payload
+                );
 
+            if (!roomSummary) {
+                throw std::runtime_error(
+                    "Invalid room summary response from server"
+                );
+            }
+
+            currentRoomId = roomSummary->roomId;
+
+            std::cout << "Room ID: " << currentRoomId << '\n';
             std::cout << "Player count: "
-                      << response.payload.at("player_count")
-                             .get<std::size_t>()
-                      << " / "
-                      << response.payload.at("max_players")
-                             .get<std::size_t>()
-                      << '\n';
+                      << roomSummary->playerCount << " / "
+                      << roomSummary->maxPlayers << '\n';
         }
 
 

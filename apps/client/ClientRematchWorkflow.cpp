@@ -1,6 +1,7 @@
 #include "ClientRematchWorkflow.h"
 #include "ClientInput.h"
 #include "ClientRequests.h"
+#include "bingo/protocol/Payloads.h"
 #include <charconv>
 #include <iostream>
 #include <mutex>
@@ -96,9 +97,8 @@ RematchWorkflowResult runRematchWorkflow(ClientSession& session) {
 
             rematchRequest.requestId = requestId++;
 
-            rematchRequest.payload = {
-                {"room_id", currentRoomId}
-            };
+            rematchRequest.payload =
+                bingo::protocol::RematchRequest{currentRoomId}.toJson();
 
             sendAsyncAndWait(connection, rematchRequest);
 
@@ -132,9 +132,13 @@ RematchWorkflowResult runRematchWorkflow(ClientSession& session) {
                     return RematchWorkflowResult::ReturnToRoom;
                 }
 
+                const auto error =
+                    bingo::protocol::ErrorResponse::fromJson(
+                        rematchResponse.payload
+                    );
                 std::cout << "\nRematch failed: "
-                          << rematchResponse.payload.at("message")
-                                 .get<std::string>()
+                          << (error ? error->message
+                                    : "Invalid error response")
                           << '\n';
 
                 running = false;
@@ -149,9 +153,14 @@ RematchWorkflowResult runRematchWorkflow(ClientSession& session) {
                 );
             }
 
-            const std::string rematchStatus =
-                rematchResponse.payload.at("status")
-                    .get<std::string>();
+            const auto rematch =
+                bingo::protocol::RematchNotification::fromJson(
+                    rematchResponse.payload
+                );
+            if (!rematch) {
+                throw std::runtime_error("Invalid REMATCH response");
+            }
+            const std::string& rematchStatus = rematch->status;
 
             if (rematchStatus == "waiting") {
                 std::cout

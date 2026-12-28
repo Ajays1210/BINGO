@@ -28,6 +28,7 @@ public:
     );
 
     std::uint16_t port() const;
+    void stop();
 
 private:
     void receive();
