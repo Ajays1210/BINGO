@@ -16,18 +16,6 @@ namespace bingo::protocol {
         );
     };
 
-    class FrameDecoder {
-    private:
-        std::vector<std::uint8_t> buffer;
-
-    public:
-        std::vector<std::string> feed(
-            const std::uint8_t* data,
-            std::size_t size
-        );
-
-        void reset();
-    };
 
 }
 
