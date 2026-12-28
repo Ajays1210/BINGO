@@ -45,27 +45,12 @@ namespace bingo::server {
 
     class TcpServer {
     private:
-        using ClientThreadLauncher =
-            std::function<std::thread(std::function<void()>)>;
         using ShutdownHook = std::function<void()>;
-
-        enum class ShutdownState {
-            NotStarted,
-            InProgress,
-            Failed,
-            Complete
-        };
 
         boost::asio::io_context& ioContext;
         boost::asio::ip::tcp::acceptor acceptor;
         boost::asio::steady_timer maintenanceTimer;
         ShutdownHook shutdownHook;
-
-        // Serializes shutdown owners and records whether socket interruption
-        // completed. A recursive call by the current owner is a no-op; other
-        // callers wait for the owner and retry after a failed attempt.
-        std::mutex shutdownMutex;
-        ShutdownState shutdownState = ShutdownState::NotStarted;
 
         // Allocated with fetch_add so concurrent CONNECT handshakes get
         // distinct IDs without a registry lock.
@@ -103,8 +88,7 @@ namespace bingo::server {
             std::shared_ptr<bingo::network::TcpConnection>
         > activeConnections;
 
-        // players and clientSessions are protected together. Release this
-        // mutex before acquiring a session's sendMutex.
+        // Protects the player/session registries.
         std::mutex playersMutex;
 
         // Protects lobby and the rooms in it.
@@ -189,9 +173,7 @@ namespace bingo::server {
         );
 
         void cleanupClient(
-            std::uint64_t playerId,
-            const std::string& playerName,
-            const std::shared_ptr<bingo::network::TcpConnection>& client
+            const std::shared_ptr<ClientContext>& context
         );
 
 
