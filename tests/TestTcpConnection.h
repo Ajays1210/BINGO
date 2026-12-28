@@ -94,7 +94,7 @@ public:
                 completed = true;
             }
         );
-        ioContext.run();
+        pumpUntil([&] { return completed; });
 
         if (!completed) {
             throw std::runtime_error("Asynchronous test send did not complete");
@@ -186,7 +186,7 @@ public:
                 completed = true;
             }
         );
-        ioContext.run();
+        pumpUntil([&] { return completed; });
 
         if (!completed) {
             throw std::runtime_error("Asynchronous test close did not complete");
