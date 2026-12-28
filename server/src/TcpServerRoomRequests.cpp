@@ -1,6 +1,7 @@
 #include "bingo/server/TcpServer.h"
 
 #include "bingo/protocol/Message.h"
+#include "bingo/protocol/Payloads.h"
 #include "bingo/server/Room.h"
 
 #include <cstdint>
@@ -62,28 +63,10 @@ void TcpServer::handleJoinRoom(
     const bingo::protocol::Message& request,
     bingo::protocol::Message& result
 ) {
-    bool validRoomId = false;
-    std::uint64_t roomId = 0;
-
-    if (request.payload.contains("room_id") &&
-        (request.payload["room_id"].is_number_unsigned() ||
-         request.payload["room_id"].is_number_integer())) {
-        const auto& roomValue = request.payload["room_id"];
-
-        if (roomValue.is_number_unsigned()) {
-            roomId = roomValue.get<std::uint64_t>();
-            validRoomId = roomId != 0;
-        }
-        else {
-            const std::int64_t signedRoomId =
-                roomValue.get<std::int64_t>();
-
-            if (signedRoomId > 0) {
-                roomId = static_cast<std::uint64_t>(signedRoomId);
-                validRoomId = true;
-            }
-        }
-    }
+    const auto joinRequest =
+        bingo::protocol::JoinRoomRequest::fromJson(request.payload);
+    const bool validRoomId = joinRequest.has_value();
+    const std::uint64_t roomId = joinRequest ? joinRequest->roomId : 0;
 
     bool success = false;
     std::size_t playerCount = 0;
