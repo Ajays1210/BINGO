@@ -4,6 +4,7 @@
 #include "bingo/protocol/Message.h"
 #include "bingo/server/Game.h"
 #include "bingo/server/Lobby.h"
+#include "bingo/server/LobbyProtocolAdapter.h"
 #include "bingo/server/Room.h"
 
 #include <boost/asio.hpp>
