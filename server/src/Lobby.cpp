@@ -63,7 +63,7 @@ bingo::protocol::Message makeGameStartMessage(
         game.getCurrentPlayerId(),
         std::move(players),
         std::move(boardRows),
-        static_cast<int>(turnSeconds)
+        turnSeconds
     }.toJson();
     message.payload["room_id"] = room.getRoomId();
 
