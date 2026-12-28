@@ -354,8 +354,8 @@ Workflow file:
 
 The workflow runs on:
 
-- Pushes to the `v2` branch.
-- Pull requests targeting the `v2` branch.
+- Pushes to `v2`, `review/fix-all-priorities`, and the active Phase 3 branch.
+- Pull requests targeting `v2` or `review/fix-all-priorities`.
 - Manual workflow dispatch.
 
 It contains five jobs:
