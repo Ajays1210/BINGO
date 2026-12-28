@@ -241,6 +241,9 @@ void TcpServer::handleConnect(
                 "CONNECTED response sent to player ", context->playerId
             );
 
+            if (context->resumeToken.size() > 0) {
+                restoreResumedSession(context->playerId);
+            }
             readClientMessage(context);
         }
     );
@@ -270,4 +273,84 @@ void TcpServer::closeClient(
     cleanupClient(context);
 }
 
+void TcpServer::restoreResumedSession(std::uint64_t playerId) {
+    const LockedRoom room = lockRoomOf(playerId);
+    if (room.id == 0) return;
+
+    const auto playerIt = players.find(playerId);
+    if (playerIt == players.end()) return;
+
+    if (!room.state->game) {
+        bingo::protocol::Message joined;
+        joined.type = bingo::protocol::MessageType::ROOM_JOINED;
+        joined.payload = bingo::protocol::RoomSummaryResponse{
+            room.id, room.state->getPlayerCount(), Room::MAX_PLAYERS,
+            playerId, "success", "Reconnected to your previous room"
+        }.toJson();
+        sendToPlayer(playerId, joined);
+    } else {
+        const auto& game = *room.state->game;
+        const auto* board = game.getBoard(playerId);
+        if (board == nullptr) return;
+
+        std::vector<bingo::protocol::PlayerIdentity> identities;
+        for (const auto& player : room.state->getPlayers()) {
+            identities.push_back({player.playerId, player.playerName});
+        }
+        std::vector<std::vector<int>> rows;
+        for (const auto& row : *board) rows.emplace_back(row.begin(), row.end());
+        const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(
+            config.turnTimeout).count();
+
+        bingo::protocol::Message start;
+        start.type = bingo::protocol::MessageType::GAME_START;
+        start.payload = bingo::protocol::GameStartNotification{
+            playerId, game.getCurrentPlayerId(), std::move(identities),
+            std::move(rows), seconds, room.id
+        }.toJson();
+        sendToPlayer(playerId, start);
+
+        const auto& history = game.getNumberHistory();
+        if (!history.empty()) {
+            std::vector<std::vector<int>> stateBoard;
+            for (const auto& row : *board) {
+                stateBoard.emplace_back(row.begin(), row.end());
+            }
+            const auto caller = game.getCurrentPlayerId() == playerId
+                ? room.state->getPlayers()[0].playerId == playerId
+                    ? room.state->getPlayers()[1].playerId
+                    : room.state->getPlayers()[0].playerId
+                : game.getCurrentPlayerId();
+            bingo::protocol::Message state;
+            state.type = bingo::protocol::MessageType::GAME_STATE;
+            state.payload = bingo::protocol::GameStateNotification{
+                caller, history.back(), game.getCurrentPlayerId(),
+                game.getCompletedLines(playerId), game.isGameOver(),
+                std::move(stateBoard), history, room.id, playerId,
+                game.isTie(), game.getWinnerId()
+            }.toJson();
+            sendToPlayer(playerId, state);
+        }
+
+        if (game.isGameOver()) {
+            bingo::protocol::Message over;
+            over.type = bingo::protocol::MessageType::GAME_OVER;
+            over.payload = bingo::protocol::GameOverNotification{
+                game.isTie(), game.getWinnerId(), room.id, true
+            }.toJson();
+            sendToPlayer(playerId, over);
+        }
+    }
+
+    for (const auto& other : room.state->getPlayers()) {
+        if (other.playerId == 0 || other.playerId == playerId) continue;
+        bingo::protocol::Message notice;
+        notice.type = bingo::protocol::MessageType::PLAYER_JOINED;
+        notice.payload = bingo::protocol::PlayerJoinedNotification{
+            playerIt->second, false, room.id, playerId
+        }.toJson();
+        sendToPlayer(other.playerId, notice);
+        break;
+    }
+}
 } // namespace bingo::server
