@@ -26,11 +26,5 @@ target_link_libraries(bingo_server_core PUBLIC
         Threads::Threads
 )
 
-if(WIN32)
-    target_link_libraries(bingo_server_core PUBLIC
-            ws2_32
-            mswsock
-    )
-endif()
 
 set_project_options(bingo_server_core)
