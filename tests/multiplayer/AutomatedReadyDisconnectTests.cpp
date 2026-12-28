@@ -59,7 +59,7 @@ void runReadyDisconnectScenario(int iteration) {
     bool readyAfterDisconnect = false;
     bool gameStartAfterDisconnect = false;
 
-    // First, wait up to 3 seconds for PLAYER_DISCONNECTED.
+    // First, wait up to 3 seconds for the temporary disconnect notification.
     const auto disconnectDeadline =
         std::chrono::steady_clock::now() + std::chrono::seconds(3);
 
@@ -79,7 +79,7 @@ void runReadyDisconnectScenario(int iteration) {
             const auto message = receiveSkippingJoin(two, remaining);
 
             if (message.type ==
-                bingo::protocol::MessageType::PLAYER_DISCONNECTED) {
+                bingo::protocol::MessageType::PLAYER_CONNECTION_LOST) {
                 disconnectReceived = true;
             }
         }
@@ -95,7 +95,7 @@ void runReadyDisconnectScenario(int iteration) {
     require(
         disconnectReceived,
         "Iteration " + std::to_string(iteration) +
-            ": remaining player did not receive PLAYER_DISCONNECTED"
+            ": remaining player did not receive PLAYER_CONNECTION_LOST"
     );
 
     // After disconnect notification, allow 200 ms to detect any
@@ -137,7 +137,7 @@ void runReadyDisconnectScenario(int iteration) {
     require(
         !readyAfterDisconnect,
         "Iteration " + std::to_string(iteration) +
-            ": PLAYER_READY arrived after PLAYER_DISCONNECTED"
+            ": PLAYER_READY arrived after PLAYER_CONNECTION_LOST"
     );
 
     require(
