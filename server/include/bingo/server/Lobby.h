@@ -1,6 +1,7 @@
 #ifndef BINGO_LOBBY_H
 #define BINGO_LOBBY_H
 
+#include "bingo/server/Game.h"
 #include "bingo/server/Room.h"
 
 #include <cstdint>
@@ -55,7 +56,7 @@ namespace bingo::server {
         std::uint64_t roomIdOf(std::uint64_t playerId) const;
 
         // Null if there is no such room.
-        std::shared_ptr<RoomState> find(std::uint64_t roomId) const;
+        std::shared_ptr<Room> find(std::uint64_t roomId) const;
 
         // Players in a room whose game has not started.
         std::unordered_set<std::uint64_t> waitingPlayers() const;
