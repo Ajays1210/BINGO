@@ -261,6 +261,12 @@ The server manages:
 - Rematches.
 - Disconnect handling and room cleanup.
 
+The `Lobby` is a protocol-independent domain component: it owns room
+membership and lobby/game rules without depending on protocol message types.
+`LobbyProtocolAdapter` translates incoming protocol requests into Lobby
+operations and converts the results into outgoing protocol messages. The
+networking layer is responsible for delivering those messages.
+
 ### Common Networking and Protocol
 
 The common components provide TCP connection handling, JSON message serialization and validation, and TCP message framing.
