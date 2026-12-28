@@ -249,10 +249,6 @@ RoomWorkflowResult runRoomWorkflow(ClientSession& session) {
                 inRoom = true;
                 messageQueue.setPhase(ClientPhase::InRoom);
 
-                currentRoomId =
-                    response.payload.at("room_id")
-                        .get<std::uint64_t>();
-
                 std::cout << "\nJoined room successfully!\n";
             }
             else if (response.type ==
