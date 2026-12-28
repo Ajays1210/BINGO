@@ -145,6 +145,53 @@ int main() {
     expect(lobby.createRoom(alice) == 1002U, "Room IDs are not reused");
     expect(lobby.closeRoomOf(1) == 0, "No opponent in a one-player room");
 
+    Lobby requestLobby;
+    bingo::protocol::Message createRequest;
+    createRequest.type = bingo::protocol::MessageType::CREATE_ROOM;
+    createRequest.requestId = 100;
+    const auto created = requestLobby.handle(10, "Dave", createRequest, 60);
+    expect(created.outgoingMessages.size() == 1 &&
+               created.outgoingMessages.front().message.type ==
+                   bingo::protocol::MessageType::ROOM_CREATED,
+           "Lobby::handle creates a room and returns its response");
+
+    bingo::protocol::Message joinRequest;
+    joinRequest.type = bingo::protocol::MessageType::JOIN_ROOM;
+    joinRequest.requestId = 101;
+    joinRequest.payload = {{"room_id", 1001}};
+    const auto joined = requestLobby.handle(11, "Eve", joinRequest, 60);
+    expect(joined.outgoingMessages.size() == 3 &&
+               joined.outgoingMessages[0].message.type ==
+                   bingo::protocol::MessageType::ROOM_JOINED &&
+               joined.outgoingMessages[1].recipientId == 10 &&
+               !joined.outgoingMessages[1].message.payload.at("is_self")
+                    .get<bool>() &&
+               joined.outgoingMessages[2].recipientId == 11 &&
+               joined.outgoingMessages[2].message.payload.at("is_self")
+                    .get<bool>(),
+           "Lobby::handle returns join response and both membership notices");
+
+    bingo::protocol::Message readyRequest;
+    readyRequest.type = bingo::protocol::MessageType::PLAYER_READY;
+    readyRequest.requestId = 102;
+    const auto firstReady =
+        requestLobby.handle(10, "Dave", readyRequest, 60);
+    expect(firstReady.outgoingMessages.size() == 2 &&
+               !firstReady.updateTurnClock,
+           "Lobby::handle broadcasts first ready event without starting game");
+
+    readyRequest.requestId = 103;
+    const auto secondReady =
+        requestLobby.handle(11, "Eve", readyRequest, 60);
+    expect(secondReady.outgoingMessages.size() == 4 &&
+               secondReady.updateTurnClock &&
+               secondReady.turnClockRunning &&
+               secondReady.outgoingMessages[2].message.type ==
+                   bingo::protocol::MessageType::GAME_START &&
+               secondReady.outgoingMessages[3].message.type ==
+                   bingo::protocol::MessageType::GAME_START,
+           "Lobby::handle starts the game and returns both game-start messages");
+
     std::cout << failures << " tests failed\n";
     return failures == 0 ? 0 : 1;
 }
