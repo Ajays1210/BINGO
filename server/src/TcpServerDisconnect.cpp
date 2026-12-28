@@ -74,54 +74,44 @@ bool TcpServer::releaseRoom(
 }
 
 void TcpServer::cleanupClient(
-    std::uint64_t playerId,
-    const std::string& playerName,
-    const std::shared_ptr<bingo::network::TcpConnection>& client
+    const std::shared_ptr<ClientContext>& context
 ) {
+    const auto playerId = context->playerId;
+    const auto playerName = context->playerName;
+    const auto client = context->connection;
+
+    boost::system::error_code ignored;
+    context->handshakeTimer.cancel(ignored);
+
     if (playerId != 0) {
         releaseRoom(playerId, playerName, "disconnected from the game");
 
-        std::shared_ptr<ClientSession> session;
         std::size_t remainingPlayers = 0;
-
         {
             std::lock_guard<std::mutex> lock(playersMutex);
-
             players.erase(playerId);
-
-            const auto it = clientSessions.find(playerId);
-
-            if (it != clientSessions.end()) {
-                session = it->second;
-                clientSessions.erase(it);
-            }
-
+            clientSessions.erase(playerId);
+            playerContexts.erase(playerId);
             remainingPlayers = players.size();
-        }
-
-        if (session) {
-            std::lock_guard<std::mutex> lock(session->sendMutex);
-            session->connection->close();
         }
 
         {
             std::lock_guard<std::mutex> lock(outputMutex);
-
             std::cout << "Player " << playerId
                       << " removed from player registry.\n";
-
             std::cout << "Remaining connected players: "
                       << remainingPlayers << '\n';
         }
     }
-    else {
-        client->close();
-    }
+
+    clientContexts.erase(client);
 
     {
         std::lock_guard<std::mutex> lock(activeConnectionsMutex);
         activeConnections.erase(client);
     }
+
+    client->asyncClose();
 }
 
 } // namespace bingo::server
