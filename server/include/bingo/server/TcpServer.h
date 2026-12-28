@@ -48,6 +48,7 @@ namespace bingo::server {
     class TcpServer {
     private:
 
+        ServerConfig config;
         boost::asio::io_context& ioContext;
         boost::asio::ip::tcp::acceptor acceptor;
         boost::asio::steady_timer maintenanceTimer;
@@ -100,8 +101,6 @@ namespace bingo::server {
             // Declared last so that it unlocks before state is released.
             std::unique_lock<std::mutex> lock;
         };
-
-        ServerConfig config;
 
         // Room lock must be acquired before roomMembershipMutex. Both helpers
         // revalidate the room after acquiring its lock.
