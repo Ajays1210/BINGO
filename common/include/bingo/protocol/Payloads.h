@@ -298,6 +298,18 @@ struct ErrorResponse {
 };
 
 
+
+struct StatusResponse {
+    std::string status;
+    std::optional<std::string> message;
+
+    nlohmann::json toJson() const {
+        nlohmann::json payload = {{"status", status}};
+        if (message) payload["message"] = *message;
+        return payload;
+    }
+};
+
 struct MoveResultResponse {
     int calledNumber = 0;
     std::optional<std::uint64_t> roomId;
