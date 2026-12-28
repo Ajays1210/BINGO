@@ -6,6 +6,7 @@ on:
       - v2
       - review/fix-all-priorities
       - review/phase-3-maintainability
+      - review/phase-5-reconnection-sessions
   pull_request:
     branches:
       - v2
