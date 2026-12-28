@@ -1,0 +1,235 @@
+#include "TestTcpConnection.h"
+#include "bingo/protocol/Message.h"
+#include "bingo/server/TcpServer.h"
+
+#include <boost/asio.hpp>
+
+#include <chrono>
+#include <cstdint>
+#include <exception>
+#include <future>
+#include <iostream>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace {
+
+using TestConnection = ::TestTcpConnection;
+using bingo::protocol::Message;
+using bingo::protocol::MessageType;
+using namespace std::chrono_literals;
+
+void require(bool condition, const std::string& message) {
+    if (!condition) {
+        throw std::runtime_error(message);
+    }
+}
+
+Message makeConnectRequest(const std::string& name) {
+    Message request;
+    request.type = MessageType::CONNECT;
+    request.requestId = 1;
+    request.payload = {{"player_name", name}};
+    return request;
+}
+
+void expectClosed(TestConnection& client,
+                  std::chrono::milliseconds timeout,
+                  const std::string& description) {
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+
+    while (std::chrono::steady_clock::now() < deadline) {
+        try {
+            static_cast<void>(client.receiveMessage(100ms));
+        }
+        catch (const boost::system::system_error& error) {
+            if (error.code() == boost::asio::error::timed_out) {
+                continue;
+            }
+
+            return;
+        }
+    }
+
+    throw std::runtime_error(description + " was not closed before timeout");
+}
+
+void stopServer(bingo::server::TcpServer& server,
+                std::future<void>& finished,
+                std::thread& serverThread,
+                const std::exception_ptr& serverException) {
+    server.stop();
+    require(finished.wait_for(5s) == std::future_status::ready,
+            "Server did not stop promptly");
+    if (serverThread.joinable()) {
+        serverThread.join();
+    }
+    if (serverException) {
+        std::rethrow_exception(serverException);
+    }
+}
+
+void runTimeoutConfigurationValidationTest() {
+    boost::asio::io_context io;
+    bingo::server::TcpServer server(io, 0);
+
+    bool rejectedZero = false;
+    try {
+        server.setTimeouts(1s, 0ms, 1s);
+    }
+    catch (const std::invalid_argument&) {
+        rejectedZero = true;
+    }
+
+    bool rejectedNegative = false;
+    try {
+        server.setTimeouts(-1s, 1s, 1s);
+    }
+    catch (const std::invalid_argument&) {
+        rejectedNegative = true;
+    }
+
+    require(rejectedZero && rejectedNegative,
+            "Server accepted a non-positive timeout configuration");
+
+    server.setTimeouts(1s, 1s, 1s);
+}
+
+void runIdleClientTimeoutTest() {
+    boost::asio::io_context serverIo;
+    bingo::server::TcpServer server(serverIo, 0);
+    server.setTimeouts(60s, 300ms, 60s);
+
+    std::exception_ptr serverException;
+    std::promise<void> finishedPromise;
+    auto finished = finishedPromise.get_future();
+
+    std::thread serverThread([&] {
+        try {
+            server.run();
+        }
+        catch (...) {
+            serverException = std::current_exception();
+        }
+        finishedPromise.set_value();
+    });
+
+    try {
+        boost::asio::io_context clientIo;
+        TestConnection client(clientIo);
+        client.connect("127.0.0.1", server.getPort());
+        client.sendMessage(makeConnectRequest("IdleTimeoutPlayer"));
+
+        const Message connected = client.receiveMessage(3s);
+        require(connected.type == MessageType::CONNECTED,
+                "Idle-timeout test client did not complete its handshake");
+
+        expectClosed(client, 3s, "Idle authenticated client");
+        stopServer(server, finished, serverThread, serverException);
+    }
+    catch (...) {
+        server.stop();
+        if (serverThread.joinable()) {
+            serverThread.join();
+        }
+        throw;
+    }
+}
+
+void runConnectionCapacityTest() {
+    boost::asio::io_context serverIo;
+    bingo::server::TcpServer server(serverIo, 0);
+    server.setTimeouts(10s, 30s, 30s);
+
+    std::exception_ptr serverException;
+    std::promise<void> finishedPromise;
+    auto finished = finishedPromise.get_future();
+
+    std::thread serverThread([&] {
+        try {
+            server.run();
+        }
+        catch (...) {
+            serverException = std::current_exception();
+        }
+        finishedPromise.set_value();
+    });
+
+    std::vector<std::unique_ptr<TestConnection>> clients;
+    try {
+        clients.reserve(bingo::server::TcpServer::MAX_CONNECTIONS);
+
+        for (std::size_t index = 0;
+             index < bingo::server::TcpServer::MAX_CONNECTIONS;
+             ++index) {
+            auto client = std::make_unique<TestConnection>(serverIo);
+            client->connect("127.0.0.1", server.getPort());
+            clients.push_back(std::move(client));
+        }
+
+        // Let the server accept all established sockets before testing the
+        // next connection against the configured capacity limit.
+        std::this_thread::sleep_for(500ms);
+
+        TestConnection overflow(serverIo);
+        overflow.connect("127.0.0.1", server.getPort());
+        expectClosed(overflow, 3s, "Connection above MAX_CONNECTIONS");
+
+        // Releasing one slot must allow a new client to connect and complete
+        // the normal protocol handshake.
+        clients.front()->close();
+        std::this_thread::sleep_for(250ms);
+
+        TestConnection replacement(serverIo);
+        replacement.connect("127.0.0.1", server.getPort());
+        replacement.sendMessage(makeConnectRequest("ReplacementPlayer"));
+
+        const Message connected = replacement.receiveMessage(3s);
+        require(connected.type == MessageType::CONNECTED,
+                "Server did not accept a replacement after a slot was freed");
+
+        replacement.close();
+        overflow.close();
+        for (auto& client : clients) {
+            client->close();
+        }
+
+        stopServer(server, finished, serverThread, serverException);
+    }
+    catch (...) {
+        server.stop();
+        if (serverThread.joinable()) {
+            serverThread.join();
+        }
+        throw;
+    }
+}
+
+} // namespace
+
+int main() {
+    try {
+        runTimeoutConfigurationValidationTest();
+        std::cout << "[PASS] Positive server timeout configuration
+";
+
+        runIdleClientTimeoutTest();
+        std::cout << "[PASS] Idle authenticated client cleanup
+";
+
+        runConnectionCapacityTest();
+        std::cout << "[PASS] Connection capacity and slot recovery
+";
+
+        std::cout << "\nAll server reliability tests passed.\n";
+        return 0;
+    }
+    catch (const std::exception& exception) {
+        std::cerr << "Server reliability test failed: "
+                  << exception.what() << '\n';
+        return 1;
+    }
+}
