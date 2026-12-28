@@ -203,7 +203,7 @@ foreach(suite IN ITEMS
     )
 
     target_link_libraries(bingo_automated_${suite_lower}_tests PRIVATE
-            bingo_network
+            bingo_server_core
     )
 endforeach()
 
