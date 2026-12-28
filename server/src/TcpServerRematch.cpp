@@ -69,8 +69,13 @@ void TcpServer::handleRematch(
 
                     outgoingMessages.emplace_back(
                         roomPlayer.playerId,
-                        makeGameStart(room, roomPlayer.playerId, *board,
-                                      game->getCurrentPlayerId()));
+                        makeGameStart(
+                            room.getPlayers(),
+                            room.getRoomId(),
+                            roomPlayer.playerId,
+                            *board,
+                            game->getCurrentPlayerId()
+                        ));
                 }
                 else if (newVote && roomPlayer.playerId != playerId) {
                     // Only the first vote from a player notifies the opponent.
