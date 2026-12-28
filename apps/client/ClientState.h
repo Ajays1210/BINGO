@@ -4,6 +4,7 @@
 #include "bingo/protocol/Message.h"
 
 #include <condition_variable>
+#include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <map>
@@ -24,6 +25,10 @@ struct ClientMessageQueue {
     bool stopped = false;
     bool movePending = false;
     bool inputAvailable = false;
+
+    // Counts readers currently inside TerminalInput::readLine. While nonzero,
+    // that reader owns notification display and prompt redraw.
+    std::size_t activeTerminalReaders = 0;
 
     std::string inputValue;
     std::string inputError;
