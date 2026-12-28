@@ -18,6 +18,8 @@ struct ServerConfig {
     std::chrono::milliseconds turnTimeout{std::chrono::seconds(60)};
     std::chrono::milliseconds idleTimeout{std::chrono::minutes(10)};
     std::chrono::milliseconds waitingTimeout{std::chrono::minutes(30)};
+    // Time a disconnected player may reclaim an in-memory game session.
+    std::chrono::milliseconds reconnectGracePeriod{std::chrono::seconds(60)};
     std::chrono::milliseconds maintenanceInterval{std::chrono::milliseconds(100)};
 
     void validate() const {
@@ -31,6 +33,7 @@ struct ServerConfig {
             turnTimeout <= std::chrono::milliseconds::zero() ||
             idleTimeout <= std::chrono::milliseconds::zero() ||
             waitingTimeout <= std::chrono::milliseconds::zero() ||
+            reconnectGracePeriod <= std::chrono::milliseconds::zero() ||
             maintenanceInterval <= std::chrono::milliseconds::zero()) {
             throw std::invalid_argument(
                 "Server timeout and maintenance values must be greater than zero"
