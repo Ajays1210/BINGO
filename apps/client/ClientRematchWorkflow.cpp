@@ -1,6 +1,7 @@
 #include "ClientRematchWorkflow.h"
 #include "ClientInput.h"
 #include "ClientRequests.h"
+#include "bingo/protocol/Payloads.h"
 #include <charconv>
 #include <iostream>
 #include <mutex>
