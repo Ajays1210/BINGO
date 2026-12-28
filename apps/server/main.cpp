@@ -8,7 +8,6 @@
 
 #include <csignal>
 #include <exception>
-#include <iostream>
 #include <optional>
 
 int main(int argc, char* argv[]) {
@@ -16,7 +15,7 @@ int main(int argc, char* argv[]) {
 
     if (argc > 2 ||
         (argc == 2 && !bingo::network::parsePort(argv[1], config.tcpPort))) {
-        std::cerr << "Usage: bingo_server [PORT]\n";
+        bingo::logging::Logger::error("Usage: bingo_server [PORT]");
         return 1;
     }
 
