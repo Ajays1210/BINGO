@@ -166,7 +166,7 @@ Lobby::HandleResult Lobby::handle(
         bingo::protocol::Message error;
         error.type = bingo::protocol::MessageType::ERROR_MESSAGE;
         error.requestId = request.requestId;
-        error.payload = {{"message", message}};
+        error.payload = bingo::protocol::ErrorResponse{message}.toJson();
         result.outgoingMessages.push_back({playerId, std::move(error)});
     };
 
@@ -183,14 +183,13 @@ Lobby::HandleResult Lobby::handle(
         bingo::protocol::Message response;
         response.type = bingo::protocol::MessageType::ROOM_CREATED;
         response.requestId = request.requestId;
-        response.payload = {
-            {"status", "success"},
-            {"message", "Room created successfully"},
-            {"room_id", *roomId},
-            {"player_id", playerId},
-            {"player_count", 1},
-            {"max_players", Room::MAX_PLAYERS}
-        };
+        response.payload =
+            bingo::protocol::RoomSummaryResponse{
+                *roomId, 1, Room::MAX_PLAYERS
+            }.toJson();
+        response.payload["status"] = "success";
+        response.payload["message"] = "Room created successfully";
+        response.payload["player_id"] = playerId;
         result.outgoingMessages.push_back({
             playerId, std::move(response)
         });
@@ -218,14 +217,15 @@ Lobby::HandleResult Lobby::handle(
         bingo::protocol::Message response;
         response.type = bingo::protocol::MessageType::ROOM_JOINED;
         response.requestId = request.requestId;
-        response.payload = {
-            {"status", "success"},
-            {"message", "Joined room successfully"},
-            {"room_id", joinRequest->roomId},
-            {"player_id", playerId},
-            {"player_count", joinedRoom->getPlayerCount()},
-            {"max_players", Room::MAX_PLAYERS}
-        };
+        response.payload =
+            bingo::protocol::RoomSummaryResponse{
+                joinRequest->roomId,
+                joinedRoom->getPlayerCount(),
+                Room::MAX_PLAYERS
+            }.toJson();
+        response.payload["status"] = "success";
+        response.payload["message"] = "Joined room successfully";
+        response.payload["player_id"] = playerId;
         result.outgoingMessages.push_back({
             playerId, std::move(response)
         });
@@ -237,12 +237,12 @@ Lobby::HandleResult Lobby::handle(
 
             bingo::protocol::Message notice;
             notice.type = bingo::protocol::MessageType::PLAYER_JOINED;
-            notice.payload = {
-                {"room_id", joinRequest->roomId},
-                {"player_id", playerId},
-                {"player_name", playerName},
-                {"is_self", false}
-            };
+            notice.payload =
+                bingo::protocol::PlayerJoinedNotification{
+                    playerName, false
+                }.toJson();
+            notice.payload["room_id"] = joinRequest->roomId;
+            notice.payload["player_id"] = playerId;
             result.outgoingMessages.push_back({
                 roomPlayer.playerId, notice
             });
@@ -276,12 +276,13 @@ Lobby::HandleResult Lobby::handle(
             readyMessage.type = bingo::protocol::MessageType::PLAYER_READY;
             readyMessage.requestId =
                 roomPlayer.playerId == playerId ? request.requestId : 0;
-            readyMessage.payload = {
-                {"room_id", readyRoom->getRoomId()},
-                {"player_id", playerId},
-                {"player_name", playerName},
-                {"ready", true}
-            };
+            readyMessage.payload =
+                bingo::protocol::PlayerReadyNotification{
+                    playerName
+                }.toJson();
+            readyMessage.payload["room_id"] = readyRoom->getRoomId();
+            readyMessage.payload["player_id"] = playerId;
+            readyMessage.payload["ready"] = true;
             result.outgoingMessages.push_back({
                 roomPlayer.playerId, std::move(readyMessage)
             });
@@ -384,14 +385,15 @@ Lobby::HandleResult Lobby::handle(
         bingo::protocol::Message moveResponse;
         moveResponse.type = bingo::protocol::MessageType::MOVE_RESULT;
         moveResponse.requestId = request.requestId;
-        moveResponse.payload = {
-            {"status", "success"},
-            {"message", "Move accepted"},
-            {"room_id", state->getRoomId()},
-            {"called_number", moveRequest->number},
-            {"next_player_id", move.nextPlayerId},
-            {"game_over", gameOver}
-        };
+        moveResponse.payload =
+            bingo::protocol::MoveResultResponse{
+                moveRequest->number
+            }.toJson();
+        moveResponse.payload["status"] = "success";
+        moveResponse.payload["message"] = "Move accepted";
+        moveResponse.payload["room_id"] = state->getRoomId();
+        moveResponse.payload["next_player_id"] = move.nextPlayerId;
+        moveResponse.payload["game_over"] = gameOver;
         result.outgoingMessages.push_back({
             playerId, std::move(moveResponse)
         });
