@@ -10,6 +10,10 @@ on:
       - v2
   workflow_dispatch:
 
+concurrency:
+  group: bingo-ci-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
