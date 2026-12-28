@@ -37,7 +37,7 @@ bingo::protocol::Message makeGameStartMessage(
     const Room& room,
     const RoomPlayer& recipient,
     const Game& game,
-    int turnSeconds
+    std::int64_t turnSeconds
 ) {
     const Game::Board* board = game.getBoard(recipient.playerId);
 
@@ -158,7 +158,7 @@ Lobby::HandleResult Lobby::handle(
     std::uint64_t playerId,
     const std::string& playerName,
     const bingo::protocol::Message& request,
-    int turnSeconds
+    std::int64_t turnSeconds
 ) {
     HandleResult result;
 
