@@ -373,7 +373,7 @@ LobbyProtocolAdapter::HandleResult LobbyProtocolAdapter::handle(
             }
         }
 
-        const RematchStatus status = lobby.requestRematch(playerId);
+        const Lobby::RematchStatus status = lobby.requestRematch(playerId);
 
         if (status == Lobby::RematchStatus::UNAVAILABLE) {
             appendError("Rematch is unavailable. The game may not be over.");
@@ -433,56 +433,6 @@ LobbyProtocolAdapter::HandleResult LobbyProtocolAdapter::handle(
 
     appendError("Unsupported lobby request");
     return result;
-}
-
-std::uint64_t Lobby::lobby.closeRoomOf(std::uint64_t playerId) {
-    const std::uint64_t roomId = lobby.roomIdOf(playerId);
-    const auto state = lobby.find(roomId);
-
-    if (!state) {
-        return 0;
-    }
-
-    std::uint64_t otherPlayerId = 0;
-
-    // Unused seats have player ID 0.
-    for (const auto& player : state->getPlayers()) {
-        if (player.playerId != 0 && player.playerId != playerId) {
-            otherPlayerId = player.playerId;
-        }
-    }
-
-    playerRooms.erase(playerId);
-    playerRooms.erase(otherPlayerId);
-    roomsById.erase(roomId);
-
-    return otherPlayerId;
-}
-
-std::uint64_t Lobby::lobby.roomIdOf(std::uint64_t playerId) const {
-    const auto it = playerRooms.lobby.find(playerId);
-    return it == playerRooms.end() ? 0 : it->second;
-}
-
-std::shared_ptr<Room> Lobby::lobby.find(std::uint64_t roomId) const {
-    const auto it = roomsById.lobby.find(roomId);
-    return it == roomsById.end() ? nullptr : it->second;
-}
-
-std::unordered_set<std::uint64_t> Lobby::waitingPlayers() const {
-    std::unordered_set<std::uint64_t> waiting;
-
-    for (const auto& [playerId, roomId] : playerRooms) {
-        if (!roomsById.at(roomId)->game) {
-            waiting.insert(playerId);
-        }
-    }
-
-    return waiting;
-}
-
-const Lobby::Rooms& Lobby::rooms() const {
-    return roomsById;
 }
 
 } // namespace bingo::server
