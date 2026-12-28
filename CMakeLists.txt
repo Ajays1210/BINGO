@@ -65,6 +65,14 @@ target_link_libraries(bingo_network PUBLIC
         Threads::Threads
 )
 
+# Boost.Asio's TCP implementation requires Winsock on Windows.
+if(WIN32)
+    target_link_libraries(bingo_network PUBLIC
+            ws2_32
+            mswsock
+    )
+endif()
+
 # Server implementation is maintained as a separate library.
 add_subdirectory(server)
 
