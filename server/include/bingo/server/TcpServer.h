@@ -124,8 +124,6 @@ namespace bingo::server {
         );
         void skipExpiredTurns();
         void closeIdleClients();
-        // Protects console output only; do not nest it with registry locks.
-        std::mutex outputMutex;
 
         std::unordered_map<
             std::uint64_t,
