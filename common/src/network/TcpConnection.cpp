@@ -56,7 +56,8 @@ struct ConnectCompletion {
 
 TcpConnection::TcpConnection(boost::asio::io_context& ioContext)
     : socket(ioContext),
-      strand(ioContext.get_executor()) {
+      strand(ioContext.get_executor()),
+      writeTimer(ioContext) {
 }
 
     TcpConnection::TcpConnection(TcpSocket&& acceptedSocket)
