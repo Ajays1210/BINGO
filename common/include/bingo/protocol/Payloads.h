@@ -2,6 +2,7 @@
 #define BINGO_PROTOCOL_PAYLOADS_H
 
 #include <cstddef>
+#include <algorithm>
 #include <cstdint>
 #include <limits>
 #include <optional>
@@ -316,6 +317,28 @@ struct PlayerIdentity {
 
 namespace detail {
 
+inline std::optional<std::int64_t> readInt64(
+    const nlohmann::json& object,
+    const char* key
+) {
+    if (!object.is_object() || !object.contains(key) ||
+        !object.at(key).is_number_integer()) {
+        return std::nullopt;
+    }
+
+    const auto& value = object.at(key);
+    if (value.is_number_unsigned()) {
+        const auto number = value.get<std::uint64_t>();
+        if (number > static_cast<std::uint64_t>(
+                         std::numeric_limits<std::int64_t>::max())) {
+            return std::nullopt;
+        }
+        return static_cast<std::int64_t>(number);
+    }
+
+    return value.get<std::int64_t>();
+}
+
 inline std::optional<int> readInt(
     const nlohmann::json& object,
     const char* key
@@ -394,7 +417,7 @@ struct GameStartNotification {
     std::uint64_t currentPlayerId = 0;
     std::vector<PlayerIdentity> players;
     std::vector<std::vector<int>> board;
-    std::optional<int> turnSeconds;
+    std::optional<std::int64_t> turnSeconds;
 
     static std::optional<GameStartNotification> fromJson(
         const nlohmann::json& payload
@@ -433,8 +456,23 @@ struct GameStartNotification {
 
         std::optional<int> seconds;
         if (payload.contains("turn_seconds")) {
-            seconds = detail::readInt(payload, "turn_seconds");
+            seconds = detail::readInt64(payload, "turn_seconds");
             if (!seconds || *seconds <= 0) return std::nullopt;
+        }
+
+        const auto containsPlayer = [&](std::uint64_t id) {
+            return std::any_of(
+                players.begin(),
+                players.end(),
+                [id](const PlayerIdentity& player) {
+                    return player.playerId == id;
+                }
+            );
+        };
+
+        if (!containsPlayer(*playerId) || !containsPlayer(*current) ||
+            players[0].playerId == players[1].playerId) {
+            return std::nullopt;
         }
 
         return GameStartNotification{
