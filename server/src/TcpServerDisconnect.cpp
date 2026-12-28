@@ -91,6 +91,7 @@ void TcpServer::cleanupClient(
             std::lock_guard<std::mutex> lock(playersMutex);
             clientSessions.erase(playerId);
             playerContexts.erase(playerId);
+            disconnectedPlayers.insert(playerId);
 
             const auto tokenIt = resumeTokens.find(context->resumeToken);
             if (tokenIt != resumeTokens.end()) {
@@ -111,6 +112,7 @@ void TcpServer::cleanupClient(
             releaseRoom(playerId, playerName, "disconnected from the game");
             std::lock_guard<std::mutex> lock(playersMutex);
             players.erase(playerId);
+            disconnectedPlayers.erase(playerId);
         }
 
         bingo::logging::Logger::info(
