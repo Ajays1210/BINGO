@@ -599,8 +599,15 @@ struct GameStartNotification {
             return std::nullopt;
         }
 
+        std::optional<std::uint64_t> roomId;
+        if (payload.contains("room_id")) {
+            roomId = detail::readUnsigned(payload, "room_id");
+            if (!roomId || *roomId == 0) return std::nullopt;
+        }
+
         return GameStartNotification{
-            *playerId, *current, std::move(players), *parsedBoard, seconds
+            *playerId, *current, std::move(players), *parsedBoard,
+            seconds, roomId
         };
     }
 
