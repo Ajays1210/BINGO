@@ -9,12 +9,15 @@
 
 #include <memory>
 #include <optional>
+#include <string>
 #include <thread>
 
 struct ConnectionStartResult {
     bool connected = false;
     int exitCode = 0;
     std::uint64_t playerId = 0;
+    std::string resumeToken;
+    bool resumed = false;
 };
 
 class ClientConnection {
