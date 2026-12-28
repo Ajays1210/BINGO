@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - v2
+      - review/fix-all-priorities
   pull_request:
     branches:
       - v2
@@ -57,7 +58,7 @@ jobs:
         run: cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 
       - name: Analyze
-        run: run-clang-tidy -p build -quiet '/(apps|common|server|platform)/.*\.cpp$'
+        run: run-clang-tidy -p build -quiet '/(apps|common|server|platform)/.*\\.cpp$'
 
   linux-sanitizers:
     name: Linux Address and Undefined Behavior Sanitizers
