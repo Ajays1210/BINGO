@@ -3,7 +3,7 @@
 
 #include "bingo/protocol/Message.h"
 #include "bingo/server/Game.h"
-#include "bingo/server/RoomManager.h"
+#include "bingo/server/Lobby.h"
 #include "bingo/server/RoomState.h"
 
 #include <boost/asio.hpp>
@@ -99,9 +99,7 @@ namespace bingo::server {
         // mutex before acquiring a session's sendMutex.
         std::mutex playersMutex;
 
-        // Protects playerRooms and roomStates as one state group.
-        // While held, RoomManager methods may acquire
-        // RoomManager::roomsMutex; preserve this order.
+        // Protects lobby and the rooms in it.
         std::mutex roomMembershipMutex;
 
         struct LockedRoom {
@@ -110,9 +108,6 @@ namespace bingo::server {
             // Declared last so that it unlocks before state is released.
             std::unique_lock<std::mutex> lock;
         };
-
-        std::unordered_map<std::uint64_t, std::shared_ptr<RoomState>>
-            roomStates;
 
         std::chrono::milliseconds turnTimeout{std::chrono::seconds(60)};
         std::chrono::milliseconds idleTimeout{std::chrono::minutes(10)};
@@ -142,14 +137,13 @@ namespace bingo::server {
         std::mutex outputMutex;
 
         std::unordered_map<std::uint64_t, std::string> players;
-        std::unordered_map<std::uint64_t, std::uint64_t> playerRooms;
 
         std::unordered_map<
             std::uint64_t,
             std::shared_ptr<ClientSession>
         > clientSessions;
 
-        RoomManager roomManager;
+        Lobby lobby;
 
         bool sendToPlayer(
             std::uint64_t playerId,

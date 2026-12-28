@@ -29,23 +29,21 @@ TcpServer::LockedRoom TcpServer::lockRoomOf(std::uint64_t playerId) {
 
         {
             std::lock_guard<std::mutex> lock(roomMembershipMutex);
-            const auto it = playerRooms.find(playerId);
+            room.id = lobby.roomIdOf(playerId);
 
-            if (it == playerRooms.end()) {
+            if (room.id == 0) {
                 return {};
             }
 
-            room.id = it->second;
-            room.state = roomStates.at(room.id);
+            room.state = lobby.find(room.id);
         }
 
         // Wait without holding the registry, then check nothing changed.
         room.lock = std::unique_lock<std::mutex>(room.state->mutex);
 
         std::lock_guard<std::mutex> lock(roomMembershipMutex);
-        const auto it = playerRooms.find(playerId);
 
-        if (it != playerRooms.end() && it->second == room.id) {
+        if (lobby.roomIdOf(playerId) == room.id) {
             return room;
         }
     }
@@ -82,7 +80,7 @@ void TcpServer::skipExpiredTurns() {
         std::lock_guard<std::mutex> lock(roomMembershipMutex);
         const auto now = Clock::now();
 
-        for (const auto& [roomId, state] : roomStates) {
+        for (const auto& [roomId, state] : lobby.rooms()) {
             if (state->game && state->turnDeadline &&
                 *state->turnDeadline <= now) {
                 expiredPlayers.push_back(state->game->getCurrentPlayerId());
@@ -138,12 +136,7 @@ void TcpServer::closeIdleClients() {
 
     {
         std::lock_guard<std::mutex> lock(roomMembershipMutex);
-
-        for (const auto& [playerId, roomId] : playerRooms) {
-            if (!roomStates.at(roomId)->game) {
-                waiting.insert(playerId);
-            }
-        }
+        waiting = lobby.waitingPlayers();
     }
 
     std::vector<std::shared_ptr<ClientSession>> idle;

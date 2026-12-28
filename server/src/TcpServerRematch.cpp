@@ -42,14 +42,13 @@ void TcpServer::handleRematch(
 
         if (roomId != 0) {
             const auto game = locked.state->game;
-            const auto room = roomManager.getRoom(roomId);
 
-            if (game && room.has_value()
-                && game->isGameOver()) {
+            if (game && game->isGameOver()) {
 
                 validRequest = true;
 
-                const auto& roomPlayers = room->getPlayers();
+                const Room& room = locked.state->room;
+                const auto& roomPlayers = room.getPlayers();
 
                 auto& votes = locked.state->rematchVotes;
                 votes.insert(playerId);
@@ -90,7 +89,7 @@ void TcpServer::handleRematch(
 
                         outgoingMessages.emplace_back(
                             roomPlayer.playerId,
-                            makeGameStart(*room, roomPlayer.playerId, *board,
+                            makeGameStart(room, roomPlayer.playerId, *board,
                                           newGame->getCurrentPlayerId())
                         );
                     }

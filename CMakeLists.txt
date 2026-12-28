@@ -64,7 +64,7 @@ add_library(bingo_network STATIC
         server/src/TcpServerGameStart.cpp
         server/src/TcpServerRooms.cpp
         server/src/Room.cpp
-        server/src/RoomManager.cpp
+        server/src/Lobby.cpp
         server/src/Game.cpp
 )
 
@@ -150,12 +150,12 @@ target_link_libraries(bingo_frame_tests PRIVATE
         bingo_protocol
 )
 
-# Room management tests
-add_executable(bingo_room_tests
-        tests/RoomTests.cpp
+# Lobby tests
+add_executable(bingo_lobby_tests
+        tests/LobbyTests.cpp
 )
 
-target_link_libraries(bingo_room_tests PRIVATE
+target_link_libraries(bingo_lobby_tests PRIVATE
         bingo_network
 )
 
@@ -305,8 +305,8 @@ add_test(NAME FrameTests
         COMMAND bingo_frame_tests
 )
 
-add_test(NAME RoomTests
-        COMMAND bingo_room_tests
+add_test(NAME LobbyTests
+        COMMAND bingo_lobby_tests
 )
 
 add_test(NAME GameTests
@@ -424,7 +424,7 @@ set_project_options(bingo_client)
 
 set_project_options(bingo_protocol_tests)
 set_project_options(bingo_frame_tests)
-set_project_options(bingo_room_tests)
+set_project_options(bingo_lobby_tests)
 set_project_options(bingo_game_tests)
 set_project_options(bingo_randomized_game_tests)
 set_project_options(bingo_tcp_connection_tests)

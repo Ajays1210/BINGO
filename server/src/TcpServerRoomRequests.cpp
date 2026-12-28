@@ -31,16 +31,10 @@ void TcpServer::handleCreateRoom(
     {
         std::lock_guard<std::mutex> lock(roomMembershipMutex);
 
-        if (playerRooms.find(playerId) == playerRooms.end()) {
-            success = roomManager.createRoom(
-                RoomPlayer{playerId, playerName},
-                createdRoomId
-            );
-
-            if (success) {
-                playerRooms[playerId] = createdRoomId;
-                roomStates[createdRoomId] = std::make_shared<RoomState>();
-            }
+        if (const auto roomId =
+                lobby.createRoom(RoomPlayer{playerId, playerName})) {
+            createdRoomId = *roomId;
+            success = true;
         }
     }
 
@@ -103,25 +97,10 @@ void TcpServer::handleJoinRoom(
 
     if (success) {
         std::lock_guard<std::mutex> lock(roomMembershipMutex);
+        success = lobby.joinRoom(roomId, RoomPlayer{playerId, playerName});
 
-        if (playerRooms.find(playerId) != playerRooms.end()) {
-            success = false;
-        }
-        else {
-            success = roomManager.joinRoom(
-                roomId,
-                RoomPlayer{playerId, playerName}
-            );
-
-            if (success) {
-                playerRooms[playerId] = roomId;
-
-                const auto room = roomManager.getRoom(roomId);
-
-                if (room.has_value()) {
-                    playerCount = room->getPlayerCount();
-                }
-            }
+        if (success) {
+            playerCount = lobby.find(roomId)->room.getPlayerCount();
         }
     }
 
@@ -150,11 +129,9 @@ void TcpServer::handleJoinRoom(
         if (locked.id == roomId) {
             std::lock_guard<std::mutex> lock(roomMembershipMutex);
 
-            if (const auto room = roomManager.getRoom(roomId)) {
-                for (const auto& roomPlayer : room->getPlayers()) {
-                    if (roomPlayer.playerId != playerId) {
-                        waitingPlayerId = roomPlayer.playerId;
-                    }
+            for (const auto& roomPlayer : locked.state->room.getPlayers()) {
+                if (roomPlayer.playerId != playerId) {
+                    waitingPlayerId = roomPlayer.playerId;
                 }
             }
         }

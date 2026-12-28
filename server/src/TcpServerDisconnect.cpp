@@ -31,23 +31,7 @@ bool TcpServer::releaseRoom(
     {
         std::lock_guard<std::mutex> lock(roomMembershipMutex);
 
-        if (const auto room = roomManager.getRoom(roomId)) {
-            for (const auto& roomPlayer : room->getPlayers()) {
-                if (roomPlayer.playerId != playerId) {
-                    remainingPlayerId = roomPlayer.playerId;
-                }
-            }
-        }
-
-        roomManager.removePlayerFromRoom(roomId, playerId);
-        playerRooms.erase(playerId);
-
-        if (remainingPlayerId != 0) {
-            roomManager.removePlayerFromRoom(roomId, remainingPlayerId);
-            playerRooms.erase(remainingPlayerId);
-        }
-
-        roomStates.erase(roomId);
+        remainingPlayerId = lobby.closeRoomOf(playerId);
     }
 
     // The opponent may have been waiting a long time. Start their idle
