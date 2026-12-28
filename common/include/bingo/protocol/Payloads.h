@@ -444,6 +444,27 @@ struct GameStartNotification {
     nlohmann::json boardJson() const {
         return detail::boardToJson(board);
     }
+
+    nlohmann::json toJson() const {
+        nlohmann::json playerList = nlohmann::json::array();
+        for (const auto& player : players) {
+            playerList.push_back({
+                {"player_id", player.playerId},
+                {"player_name", player.playerName}
+            });
+        }
+
+        nlohmann::json payload = {
+            {"player_id", playerId},
+            {"current_player_id", currentPlayerId},
+            {"players", std::move(playerList)},
+            {"board", boardJson()}
+        };
+        if (turnSeconds) {
+            payload["turn_seconds"] = *turnSeconds;
+        }
+        return payload;
+    }
 };
 
 struct TurnSkippedNotification {
@@ -455,6 +476,10 @@ struct TurnSkippedNotification {
         const auto next = detail::readUnsigned(payload, "next_player_id");
         if (!next || *next == 0) return std::nullopt;
         return TurnSkippedNotification{*next};
+    }
+
+    nlohmann::json toJson() const {
+        return {{"next_player_id", nextPlayerId}};
     }
 };
 
@@ -518,6 +543,18 @@ struct GameStateNotification {
     nlohmann::json historyJson() const {
         return numberHistory;
     }
+
+    nlohmann::json toJson() const {
+        return {
+            {"caller_player_id", callerPlayerId},
+            {"called_number", calledNumber},
+            {"next_player_id", nextPlayerId},
+            {"completed_lines", completedLines},
+            {"game_over", gameOver},
+            {"board", boardJson()},
+            {"number_history", historyJson()}
+        };
+    }
 };
 
 struct GameOverNotification {
@@ -544,6 +581,14 @@ struct GameOverNotification {
 
         return GameOverNotification{tie, winner};
     }
+
+    nlohmann::json toJson() const {
+        return {
+            {"tie", tie},
+            {"winner_id", winnerId ? nlohmann::json(*winnerId)
+                                    : nlohmann::json(nullptr)}
+        };
+    }
 };
 
 struct PlayerDisconnectedNotification {
@@ -564,6 +609,14 @@ struct PlayerDisconnectedNotification {
         }
         return PlayerDisconnectedNotification{std::move(text)};
     }
+
+    nlohmann::json toJson() const {
+        nlohmann::json payload = nlohmann::json::object();
+        if (message) {
+            payload["message"] = *message;
+        }
+        return payload;
+    }
 };
 
 struct RematchNotification {
@@ -579,6 +632,10 @@ struct RematchNotification {
         return RematchNotification{
             payload.at("status").get<std::string>()
         };
+    }
+
+    nlohmann::json toJson() const {
+        return {{"status", status}};
     }
 };
 
