@@ -45,6 +45,26 @@ int main() {
     expect(lobby.find(1001)->game != nullptr, "Game starts when both ready");
     expect(lobby.waitingPlayers().empty(), "Nobody waiting during a game");
 
+    expect(!lobby.makeMove(99, 1), "No move without a game");
+    expect(lobby.requestRematch(1) == Lobby::RematchStatus::UNAVAILABLE,
+           "No rematch during a game");
+
+    const auto firstStarter = lobby.find(1001)->game->getCurrentPlayerId();
+
+    for (int number = 1; number <= 25; ++number) {
+        const auto game = lobby.find(1001)->game;
+        if (!game->isGameOver()) {
+            lobby.makeMove(game->getCurrentPlayerId(), number);
+        }
+    }
+
+    expect(lobby.requestRematch(1) == Lobby::RematchStatus::WAITING,
+           "One vote waits");
+    expect(lobby.requestRematch(2) == Lobby::RematchStatus::STARTED,
+           "Two votes start a game");
+    expect(lobby.find(1001)->game->getCurrentPlayerId() != firstStarter,
+           "Other player starts the rematch");
+
     expect(lobby.closeRoomOf(1) == 2, "Closing returns the opponent");
     expect(lobby.roomIdOf(1) == 0 && lobby.roomIdOf(2) == 0,
            "Both players leave the room");

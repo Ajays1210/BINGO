@@ -101,9 +101,7 @@ void TcpServer::handleMove(
 
     if (room.id != 0) {
         std::lock_guard<std::mutex> lock(roomMembershipMutex);
-        if (const auto& game = room.state->game) {
-            move = game->makeMove(playerId, *number);
-        }
+        move = lobby.makeMove(playerId, *number);
     }
 
     if (!move) {

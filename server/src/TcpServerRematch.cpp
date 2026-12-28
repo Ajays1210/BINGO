@@ -39,103 +39,51 @@ void TcpServer::handleRematch(
 
     {
         std::lock_guard<std::mutex> lock(roomMembershipMutex);
+        const auto status = lobby.requestRematch(playerId);
 
-        if (roomId != 0) {
-            const auto game = locked.state->game;
+        validRequest = status != Lobby::RematchStatus::UNAVAILABLE;
+        gameRestarted = status == Lobby::RematchStatus::STARTED;
 
-            if (game && game->isGameOver()) {
+        if (validRequest) {
+            const Room& room = locked.state->room;
 
-                validRequest = true;
+            result.type = bingo::protocol::MessageType::REMATCH;
+            result.payload = {
+                {"status", gameRestarted ? "started" : "waiting"},
+                {"message", gameRestarted
+                    ? "Rematch started"
+                    : "Waiting for the other player..."},
+                {"room_id", roomId}
+            };
+            outgoingMessages.emplace_back(playerId, result);
 
-                const Room& room = locked.state->room;
-                const auto& roomPlayers = room.getPlayers();
+            for (const auto& roomPlayer : room.getPlayers()) {
+                if (gameRestarted) {
+                    const auto& game = locked.state->game;
+                    const Game::Board* board =
+                        game->getBoard(roomPlayer.playerId);
 
-                auto& votes = locked.state->rematchVotes;
-                votes.insert(playerId);
-
-                if (votes.size() == Room::MAX_PLAYERS) {
-
-                    const std::size_t nextStartingIndex =
-                        (game->getStartingPlayerIndex() + 1) %
-                        Room::MAX_PLAYERS;
-
-                    auto newGame = std::make_shared<Game>(
-                        roomPlayers,
-                        nextStartingIndex
-                    );
-
-                    result.type =
-                        bingo::protocol::MessageType::REMATCH;
-
-                    result.payload = {
-                        {"status", "started"},
-                        {"message", "Rematch started"},
-                        {"room_id", roomId}
-                    };
-
-                    outgoingMessages.emplace_back(playerId, result);
-
-                    // Prepare every GAME_START message before replacing
-                    // the active game.
-                    for (const auto& roomPlayer : roomPlayers) {
-                        const Game::Board* board =
-                            newGame->getBoard(roomPlayer.playerId);
-
-                        if (board == nullptr) {
-                            throw std::runtime_error(
-                                "Failed to retrieve rematch board"
-                            );
-                        }
-
-                        outgoingMessages.emplace_back(
-                            roomPlayer.playerId,
-                            makeGameStart(room, roomPlayer.playerId, *board,
-                                          newGame->getCurrentPlayerId())
-                        );
+                    if (board == nullptr) {
+                        throw std::runtime_error(
+                            "Failed to retrieve rematch board");
                     }
 
-                    // All message preparation succeeded. Commit.
-                    locked.state->game = newGame;
-                    votes.clear();
-
-                    gameRestarted = true;
+                    outgoingMessages.emplace_back(
+                        roomPlayer.playerId,
+                        makeGameStart(room, roomPlayer.playerId, *board,
+                                      game->getCurrentPlayerId()));
                 }
-                else {
-                    result.type =
-                        bingo::protocol::MessageType::REMATCH;
-
-                    result.payload = {
-                        {"status", "waiting"},
-                        {"message",
-                         "Waiting for the other player..."},
-                        {"room_id", roomId}
-                    };
-
-                    outgoingMessages.emplace_back(playerId, result);
-
-                    bingo::protocol::Message waitingMessage;
-
-                    waitingMessage.type =
-                        bingo::protocol::MessageType::REMATCH;
-
-                    waitingMessage.requestId = 0;
-
-                    waitingMessage.payload = {
+                else if (roomPlayer.playerId != playerId) {
+                    // The requester already has a reply.
+                    bingo::protocol::Message notice;
+                    notice.type = bingo::protocol::MessageType::REMATCH;
+                    notice.payload = {
                         {"status", "waiting"},
                         {"player_id", playerId},
                         {"player_name", playerName},
                         {"room_id", roomId}
                     };
-
-                    // Only the opponent: the requester already has a reply.
-                    for (const auto& roomPlayer : roomPlayers) {
-                        if (roomPlayer.playerId != playerId) {
-                            outgoingMessages.emplace_back(
-                                roomPlayer.playerId,
-                                waitingMessage
-                            );
-                        }
-                    }
+                    outgoingMessages.emplace_back(roomPlayer.playerId, notice);
                 }
             }
         }
