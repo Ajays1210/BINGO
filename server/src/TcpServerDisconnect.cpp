@@ -104,6 +104,25 @@ void TcpServer::cleanupClient(
         }
 
         if (retainedForReconnect) {
+            const LockedRoom room = lockRoomOf(playerId);
+            if (room.id != 0) {
+                for (const auto& other : room.state->getPlayers()) {
+                    if (other.playerId == 0 || other.playerId == playerId) continue;
+                    bingo::protocol::Message notice;
+                    notice.type =
+                        bingo::protocol::MessageType::PLAYER_CONNECTION_LOST;
+                    notice.payload =
+                        bingo::protocol::PlayerDisconnectedNotification{
+                            playerName +
+                                " temporarily disconnected. Waiting for reconnection.",
+                            room.id,
+                            playerId,
+                            playerName
+                        }.toJson();
+                    sendToPlayer(other.playerId, notice);
+                    break;
+                }
+            }
             bingo::logging::Logger::info(
                 "Player ", playerId,
                 " disconnected; session retained for reconnect grace period."
