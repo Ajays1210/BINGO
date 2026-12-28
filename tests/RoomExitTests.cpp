@@ -167,11 +167,13 @@ void testDiscovery() {
             "discovery must return the server's address and port");
 }
 
-void testSendTimeout(boost::asio::io_context& io) {
+void testSendTimeout(boost::asio::io_context&) {
     using boost::asio::ip::tcp;
 
-    tcp::acceptor acceptor(io, tcp::endpoint(tcp::v4(), 0));
-    auto sender = std::make_shared<bingo::network::TcpConnection>(io);
+    boost::asio::io_context clientIo;
+    auto work = boost::asio::make_work_guard(clientIo);
+    tcp::acceptor acceptor(clientIo, tcp::endpoint(tcp::v4(), 0));
+    auto sender = std::make_shared<bingo::network::TcpConnection>(clientIo);
 
     std::promise<boost::system::error_code> connectPromise;
     auto connectFuture = connectPromise.get_future();
@@ -183,7 +185,9 @@ void testSendTimeout(boost::asio::io_context& io) {
         }
     );
 
+    std::thread clientThread([&clientIo] { clientIo.run(); });
     const tcp::socket silentPeer = acceptor.accept();
+
     require(
         connectFuture.wait_for(std::chrono::seconds(3)) ==
             std::future_status::ready &&
@@ -227,7 +231,25 @@ void testSendTimeout(boost::asio::io_context& io) {
         sendFuture.get() == boost::asio::error::timed_out,
         "a peer that never reads must report timed_out"
     );
+
+    std::promise<boost::system::error_code> closePromise;
+    auto closeFuture = closePromise.get_future();
+    sender->asyncClose(
+        [&closePromise](const boost::system::error_code& error) {
+            closePromise.set_value(error);
+        }
+    );
+    require(
+        closeFuture.wait_for(std::chrono::seconds(3)) ==
+            std::future_status::ready &&
+            !closeFuture.get(),
+        "timed-out asynchronous connection did not close"
+    );
+
+    work.reset();
+    clientThread.join();
 }
+
 
 
 }
