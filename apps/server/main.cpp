@@ -1,6 +1,8 @@
+#include "bingo/logging/Logger.h"
 #include "bingo/network/Discovery.h"
 #include "bingo/network/Port.h"
 #include "bingo/server/TcpServer.h"
+#include "bingo/server/ServerConfig.h"
 
 #include <boost/asio.hpp>
 
@@ -10,10 +12,10 @@
 #include <optional>
 
 int main(int argc, char* argv[]) {
-    std::uint16_t port = 4000;
+    bingo::server::ServerConfig config;
 
     if (argc > 2 ||
-        (argc == 2 && !bingo::network::parsePort(argv[1], port))) {
+        (argc == 2 && !bingo::network::parsePort(argv[1], config.tcpPort))) {
         std::cerr << "Usage: bingo_server [PORT]\n";
         return 1;
     }
@@ -21,17 +23,18 @@ int main(int argc, char* argv[]) {
     try {
         boost::asio::io_context ioContext;
 
-        bingo::server::TcpServer server(ioContext, port);
+        bingo::server::TcpServer server(ioContext, config);
 
         // Lets clients on the same network find this server.
         std::optional<bingo::network::DiscoveryResponder> discovery;
 
         try {
-            discovery.emplace(ioContext, port);
+            discovery.emplace(ioContext, config.tcpPort, config.discoveryPort);
         }
         catch (const std::exception& exception) {
-            std::cerr << "Server discovery is unavailable: "
-                      << exception.what() << '\n';
+            bingo::logging::Logger::warning(
+                "Server discovery is unavailable: ", exception.what()
+            );
         }
 
         // Listen for Ctrl+C and termination signals.
@@ -47,8 +50,9 @@ int main(int argc, char* argv[]) {
                 int signal
             ) {
                 if (!error) {
-                    std::cout << "\nReceived shutdown signal: "
-                              << signal << '\n';
+                    bingo::logging::Logger::info(
+                        "Received shutdown signal: ", signal
+                    );
 
                     boost::system::error_code ignored;
                     signals.cancel(ignored);
@@ -65,9 +69,9 @@ int main(int argc, char* argv[]) {
         server.run();
     }
     catch (const std::exception& exception) {
-        std::cerr << "Server error: "
-                  << exception.what()
-                  << '\n';
+        bingo::logging::Logger::error(
+            "Server error: ", exception.what()
+        );
 
         return 1;
     }
