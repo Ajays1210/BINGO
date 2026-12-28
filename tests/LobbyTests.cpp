@@ -192,6 +192,22 @@ int main() {
                    bingo::protocol::MessageType::GAME_START,
            "Lobby::handle starts the game and returns both game-start messages");
 
+    bingo::protocol::Message leaveRequest;
+    leaveRequest.type = bingo::protocol::MessageType::LEAVE_ROOM;
+    leaveRequest.requestId = 104;
+    const auto left = requestLobby.handle(10, "Dave", leaveRequest, 60);
+    expect(left.outgoingMessages.size() == 2 &&
+               left.outgoingMessages[0].recipientId == 11 &&
+               left.outgoingMessages[0].message.type ==
+                   bingo::protocol::MessageType::PLAYER_DISCONNECTED &&
+               left.outgoingMessages[1].recipientId == 10 &&
+               left.outgoingMessages[1].message.type ==
+                   bingo::protocol::MessageType::ROOM_LEFT &&
+               left.resetIdlePlayerId == 11 &&
+               requestLobby.roomIdOf(10) == 0 &&
+               requestLobby.roomIdOf(11) == 0,
+           "Lobby::handle closes a room and returns opponent and requester messages");
+
     std::cout << failures << " tests failed\n";
     return failures == 0 ? 0 : 1;
 }
