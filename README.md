@@ -269,7 +269,7 @@ networking layer is responsible for delivering those messages.
 
 ### Common Networking and Protocol
 
-The common components provide TCP connection handling, JSON message serialization and validation, and TCP message framing.
+The common components provide TCP connection handling, JSON message serialization and validation, and TCP message framing. The production `TcpConnection` reads each four-byte frame header and its declared body asynchronously; there is no second streaming decoder implementation. Frame parsing edge cases are tested through the production TCP connection, while `FrameTests` covers frame encoding.
 
 ### Server-Authoritative Gameplay
 
