@@ -94,9 +94,36 @@ int main() {
     auto connection = std::make_shared<bingo::network::TcpConnection>(std::move(accepted));
 
     std::atomic<int> received{0};
+    std::atomic<int> additionalReceived{0};
+    std::promise<boost::system::error_code> additionalReceivePromise;
+    auto additionalReceiveFuture = additionalReceivePromise.get_future();
+    auto readAdditional = std::make_shared<std::function<void()>>();
+    *readAdditional = [&, readAdditional] {
+        connection->asyncReceiveMessage(
+            [&, readAdditional](const auto& error, auto message) {
+                if (error) {
+                    additionalReceivePromise.set_value(error);
+                    return;
+                }
+                if (message.requestId != 8 && message.requestId != 9) {
+                    additionalReceivePromise.set_value(
+                        boost::asio::error::invalid_argument);
+                    return;
+                }
+                if (++additionalReceived == 2) {
+                    additionalReceivePromise.set_value({});
+                } else {
+                    (*readAdditional)();
+                }
+            });
+    };
+
     auto work = boost::asio::make_work_guard(io);
     connection->asyncReceiveMessage([&](const auto& error, auto message) {
-        if (!error && message.requestId == 7) ++received;
+        if (!error && message.requestId == 7) {
+            ++received;
+            (*readAdditional)();
+        }
     });
     std::thread ioThread([&] { io.run(); });
 
@@ -107,7 +134,30 @@ int main() {
     std::this_thread::sleep_for(10ms);
     boost::asio::write(peer, boost::asio::buffer(encoded.data() + 2, 2));
     std::this_thread::sleep_for(10ms);
-    boost::asio::write(peer, boost::asio::buffer(encoded.data() + 4, encoded.size() - 4));
+    boost::asio::write(peer, boost::asio::buffer(encoded.data() + 4, 3));
+    std::this_thread::sleep_for(10ms);
+    boost::asio::write(
+        peer,
+        boost::asio::buffer(encoded.data() + 7, encoded.size() - 7));
+
+    const auto firstReadDeadline = std::chrono::steady_clock::now() + 2s;
+    while (received.load() != 1 &&
+           std::chrono::steady_clock::now() < firstReadDeadline) {
+        std::this_thread::sleep_for(1ms);
+    }
+
+    bingo::protocol::Message secondInbound;
+    secondInbound.requestId = 8;
+    bingo::protocol::Message thirdInbound;
+    thirdInbound.requestId = 9;
+    const auto secondFrame =
+        bingo::protocol::Frame::encode(secondInbound.serialize());
+    const auto thirdFrame =
+        bingo::protocol::Frame::encode(thirdInbound.serialize());
+    std::vector<std::uint8_t> combinedFrames = secondFrame;
+    combinedFrames.insert(
+        combinedFrames.end(), thirdFrame.begin(), thirdFrame.end());
+    boost::asio::write(peer, boost::asio::buffer(combinedFrames));
 
     std::atomic<int> sends{0};
     constexpr std::uint64_t SEND_COUNT = 32;
@@ -198,7 +248,9 @@ int main() {
     }
 
     const auto deadline = std::chrono::steady_clock::now() + 2s;
-    while ((received.load() != 1 || sends.load() != SEND_COUNT) &&
+    while ((received.load() != 1 ||
+            additionalReceiveFuture.wait_for(0s) != std::future_status::ready ||
+            sends.load() != SEND_COUNT) &&
            std::chrono::steady_clock::now() < deadline) {
         std::this_thread::sleep_for(1ms);
     }
@@ -232,7 +284,10 @@ int main() {
     ioThread.join();
     peer.close();
 
-    if (received != 1 || sends != SEND_COUNT || receivedIds.size() != SEND_COUNT ||
+    if (received != 1 ||
+        additionalReceiveFuture.wait_for(0s) != std::future_status::ready ||
+        additionalReceiveFuture.get() || additionalReceived != 2 ||
+        sends != SEND_COUNT || receivedIds.size() != SEND_COUNT ||
         closed != 3 || cancelledRead != 1 || !closeSawReadCompletion ||
         !readSawClosing ||
         connection->isOpen() || readError) {
@@ -399,6 +454,62 @@ int main() {
             !connectFuture.get() || closeFuture.get() ||
             connectCallbacks != 1 || closeCallbacks != 1 ||
             cancelledConnection->isOpen()) { std::cerr << "cancel test failed\n"; return 1; }
+    }
+
+    {
+        boost::asio::io_context invalidIo;
+        Tcp::acceptor invalidAcceptor(
+            invalidIo, Tcp::endpoint(Tcp::v4(), 0));
+        Tcp::socket invalidPeer(invalidIo);
+        invalidPeer.connect(Tcp::endpoint(
+            boost::asio::ip::address_v4::loopback(),
+            invalidAcceptor.local_endpoint().port()));
+        Tcp::socket invalidAccepted(invalidIo);
+        invalidAcceptor.accept(invalidAccepted);
+        auto invalidConnection =
+            std::make_shared<bingo::network::TcpConnection>(
+                std::move(invalidAccepted));
+        auto invalidWork = boost::asio::make_work_guard(invalidIo);
+        std::promise<boost::system::error_code> invalidPromise;
+        auto invalidFuture = invalidPromise.get_future();
+        invalidConnection->asyncReceiveMessage(
+            [&invalidPromise](const auto& error, auto) {
+                invalidPromise.set_value(error);
+            });
+        std::thread invalidThread([&] { invalidIo.run(); });
+
+        const std::array<std::uint8_t, 4> oversizedHeader = {
+            0x00, 0x00, 0x40, 0x01
+        };
+        boost::asio::write(
+            invalidPeer, boost::asio::buffer(oversizedHeader));
+
+        if (invalidFuture.wait_for(2s) != std::future_status::ready ||
+            invalidFuture.get() != boost::asio::error::message_size) {
+            std::cerr << "Oversized incoming frame was not rejected\n";
+            invalidConnection->asyncClose();
+            invalidWork.reset();
+            invalidThread.join();
+            invalidPeer.close();
+            return 1;
+        }
+
+        std::promise<void> invalidClosedPromise;
+        auto invalidClosedFuture = invalidClosedPromise.get_future();
+        invalidConnection->asyncClose(
+            [&invalidClosedPromise](const auto& error) {
+                if (!error) invalidClosedPromise.set_value();
+            });
+        if (invalidClosedFuture.wait_for(2s) != std::future_status::ready) {
+            std::cerr << "Invalid-frame connection did not close\n";
+            invalidWork.reset();
+            invalidThread.join();
+            invalidPeer.close();
+            return 1;
+        }
+        invalidWork.reset();
+        invalidThread.join();
+        invalidPeer.close();
     }
 
     std::cout << "TcpConnection asynchronous transport test passed\n";
