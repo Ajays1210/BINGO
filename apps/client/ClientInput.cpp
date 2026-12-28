@@ -119,8 +119,8 @@ bingo::protocol::Message waitForResponse(
             deadline,
             [&] {
                 return canDisplayQueuedNotifications(messageQueue) ||
-                       messageQueue.stopped ||
-                       messageQueue.opponentDisconnected ||
+                       messageQueue.isStopped() ||
+                       messageQueue.isOpponentDisconnected() ||
                        std::any_of(
                            messageQueue.messages.begin(),
                            messageQueue.messages.end(),
@@ -163,7 +163,7 @@ bingo::protocol::Message waitForResponse(
         bingo::protocol::MessageType::ERROR_MESSAGE;
     disconnectedResponse.requestId = requestId;
     disconnectedResponse.payload = {
-        {"message", messageQueue.opponentDisconnected
+        {"message", messageQueue.isOpponentDisconnected()
             ? "Your opponent disconnected"
             : "Connection to BINGO Server was lost"}
     };
@@ -183,8 +183,8 @@ std::optional<std::string> readMenuInput(
         [&] {
             std::lock_guard<std::mutex> lock(messageQueue.mutex);
 
-            if (messageQueue.stopped ||
-                messageQueue.opponentDisconnected) {
+            if (messageQueue.isStopped() ||
+                messageQueue.isOpponentDisconnected()) {
                 return bingo::platform::InputState::STOP;
             }
 
@@ -209,15 +209,15 @@ void receiveKeyboardInput(
                 [&] {
                     std::lock_guard<std::mutex> lock(messageQueue.mutex);
 
-                    if (messageQueue.stopped ||
-                        messageQueue.gameOver) {
+                    if (messageQueue.isStopped() ||
+                        messageQueue.isGameOver()) {
                         return bingo::platform::InputState::STOP;
                     }
 
-                    if (!messageQueue.gameStarted ||
+                    if (!messageQueue.isGameStarted() ||
                         messageQueue.currentPlayerId != playerId ||
-                        messageQueue.movePending ||
-                        messageQueue.inputAvailable) {
+                        messageQueue.isMovePending() ||
+                        messageQueue.hasInputAvailable()) {
                         return bingo::platform::InputState::DISABLED;
                     }
 
@@ -233,19 +233,18 @@ void receiveKeyboardInput(
             {
                 std::lock_guard<std::mutex> lock(messageQueue.mutex);
 
-                if (messageQueue.stopped ||
-                    messageQueue.gameOver) {
+                if (messageQueue.isStopped() ||
+                    messageQueue.isGameOver()) {
                     break;
                 }
 
                 if (messageQueue.currentPlayerId != playerId ||
-                    messageQueue.movePending ||
-                    messageQueue.inputAvailable) {
+                    messageQueue.isMovePending() ||
+                    messageQueue.hasInputAvailable()) {
                     continue;
                 }
 
-                messageQueue.inputValue = *input;
-                messageQueue.inputAvailable = true;
+                messageQueue.publishInput(*input);
             }
 
             messageQueue.condition.notify_all();
@@ -255,7 +254,7 @@ void receiveKeyboardInput(
         {
             std::lock_guard<std::mutex> lock(messageQueue.mutex);
             messageQueue.inputError = exception.what();
-            messageQueue.stopped = true;
+            messageQueue.stop();
         }
 
         messageQueue.condition.notify_all();

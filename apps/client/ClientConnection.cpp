@@ -3,6 +3,7 @@
 #include "ClientInput.h"
 #include "ClientRequests.h"
 #include "bingo/network/Discovery.h"
+#include "bingo/protocol/Payloads.h"
 #include "bingo/network/Port.h"
 #include "bingo/platform/TerminalInput.h"
 
@@ -50,8 +51,7 @@ ConnectionStartResult ClientConnection::start(
                 {
                     std::lock_guard<std::mutex> lock(queue->mutex);
 
-                    queue->stopped = true;
-                    queue->inputAvailable = false;
+                    queue->stop();
                 }
 
                 queue->condition.notify_all();
@@ -73,7 +73,7 @@ ConnectionStartResult ClientConnection::start(
     const auto getStartupInputState = [&]() {
         std::lock_guard<std::mutex> lock(messages->mutex);
 
-        return messages->stopped
+        return messages->isStopped()
             ? bingo::platform::InputState::STOP
             : bingo::platform::InputState::ENABLED;
     };
@@ -143,7 +143,7 @@ ConnectionStartResult ClientConnection::start(
     {
         std::lock_guard<std::mutex> lock(messages->mutex);
 
-        if (messages->stopped) {
+        if (messages->isStopped()) {
             return {false, 130, 0};
         }
     }
@@ -175,7 +175,7 @@ ConnectionStartResult ClientConnection::start(
         {
             std::lock_guard<std::mutex> lock(messages->mutex);
 
-            if (messages->stopped) {
+            if (messages->isStopped()) {
                 return {false, 130, 0};
             }
         }
@@ -186,7 +186,7 @@ ConnectionStartResult ClientConnection::start(
     {
         std::lock_guard<std::mutex> lock(messages->mutex);
 
-        if (messages->stopped) {
+        if (messages->isStopped()) {
             return {false, 130, 0};
         }
     }
@@ -197,9 +197,8 @@ ConnectionStartResult ClientConnection::start(
 
     connectMessage.type = bingo::protocol::MessageType::CONNECT;
     connectMessage.requestId = 1;
-    connectMessage.payload = {
-        {"player_name", playerName}
-    };
+    connectMessage.payload =
+        bingo::protocol::ConnectRequest{playerName}.toJson();
 
     sendAsyncAndWait(tcpConnection, connectMessage);
 
@@ -218,17 +217,22 @@ ConnectionStartResult ClientConnection::start(
         );
     }
 
-    const std::uint64_t playerId =
-        connectResponse.payload.at("player_id")
-            .get<std::uint64_t>();
+    const auto connected =
+        bingo::protocol::ConnectedResponse::fromJson(
+            connectResponse.payload
+        );
+
+    if (!connected) {
+        throw std::runtime_error("Invalid CONNECTED response payload");
+    }
+
+    const std::uint64_t playerId = connected->playerId;
 
     std::cout << "\nSuccessfully connected to BINGO Server!\n";
     std::cout << "Player ID: " << playerId << '\n';
 
     std::cout << "Player name: "
-              << connectResponse.payload.at("player_name")
-                     .get<std::string>()
-              << '\n';
+              << connected->playerName << '\n';
 
     return {true, 0, playerId};
 }

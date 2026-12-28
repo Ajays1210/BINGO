@@ -4,7 +4,7 @@
 #include "bingo/protocol/Message.h"
 #include "bingo/server/Game.h"
 #include "bingo/server/Lobby.h"
-#include "bingo/server/RoomState.h"
+#include "bingo/server/Room.h"
 
 #include <boost/asio.hpp>
 
@@ -104,7 +104,7 @@ namespace bingo::server {
 
         struct LockedRoom {
             std::uint64_t id = 0;
-            std::shared_ptr<RoomState> state;
+            std::shared_ptr<Room> state;
             // Declared last so that it unlocks before state is released.
             std::unique_lock<std::mutex> lock;
         };
@@ -122,19 +122,6 @@ namespace bingo::server {
         void runTimers();
         void skipExpiredTurns();
         void closeIdleClients();
-        void publishMove(
-            const LockedRoom& room,
-            std::uint64_t callerId,
-            int calledNumber,
-            std::uint64_t requestId,
-            std::uint64_t nextTurnId
-        );
-        void sendError(
-            std::uint64_t playerId,
-            std::uint64_t requestId,
-            const std::string& text
-        );
-
         // Protects console output only; do not nest it with registry locks.
         std::mutex outputMutex;
 
@@ -162,27 +149,7 @@ namespace bingo::server {
             const bingo::protocol::Message& request
         );
 
-        void handleCreateRoom(
-            std::uint64_t playerId,
-            const std::string& playerName,
-            bingo::protocol::Message& result
-        );
-
-        void handleJoinRoom(
-            std::uint64_t playerId,
-            const std::string& playerName,
-            const bingo::protocol::Message& request,
-            bingo::protocol::Message& result
-        );
-
-        bingo::protocol::Message makeGameStart(
-            const Room& room,
-            std::uint64_t recipientId,
-            const Game::Board& board,
-            std::uint64_t currentPlayerId
-        ) const;
-
-        void handlePlayerReady(
+        void handleLobbyRequest(
             std::uint64_t playerId,
             const std::string& playerName,
             const bingo::protocol::Message& request

@@ -35,11 +35,11 @@ GameWorkflowResult runGameWorkflow(ClientSession& session) {
 
                 {
                     waitForClientState(messageQueue, [](const auto& state) {
-                        return state.inputAvailable || state.gameOver || state.stopped;
+                        return state.hasInputAvailable() || state.isGameOver() || state.isStopped();
                     });
                     std::unique_lock<std::mutex> lock(messageQueue.mutex);
 
-                    if (messageQueue.stopped) {
+                    if (messageQueue.isStopped()) {
                         if (!messageQueue.inputError.empty()) {
                             throw std::runtime_error(
                                 "Terminal input failed: " +
@@ -51,22 +51,22 @@ GameWorkflowResult runGameWorkflow(ClientSession& session) {
                         break;
                     }
 
-                    if (messageQueue.gameOver) {
+                    if (messageQueue.isGameOver()) {
                         break;
                     }
 
                     input = std::move(messageQueue.inputValue);
                     messageQueue.inputValue.clear();
-                    messageQueue.inputAvailable = false;
+                    messageQueue.clearInput();
 
                     if (messageQueue.currentPlayerId != playerId ||
-                        messageQueue.movePending) {
+                        messageQueue.isMovePending()) {
                         messageQueue.condition.notify_all();
                         continue;
                     }
 
                     // Reserve this turn while the move is being processed.
-                    messageQueue.movePending = true;
+                    messageQueue.markMovePending();
                     previousStateVersion = messageQueue.stateVersion;
                 }
 
@@ -94,7 +94,7 @@ GameWorkflowResult runGameWorkflow(ClientSession& session) {
                             messageQueue.mutex
                         );
 
-                        messageQueue.movePending = false;
+                        messageQueue.clearMovePending();
                     }
 
                     messageQueue.condition.notify_all();
@@ -143,7 +143,7 @@ GameWorkflowResult runGameWorkflow(ClientSession& session) {
                             messageQueue.mutex
                         );
 
-                        messageQueue.movePending = false;
+                        messageQueue.clearMovePending();
                     }
 
                     messageQueue.condition.notify_all();
@@ -184,17 +184,17 @@ GameWorkflowResult runGameWorkflow(ClientSession& session) {
                 {
                     waitForClientState(messageQueue, [&](const auto& state) {
                         return state.stateVersion > previousStateVersion ||
-                               state.gameOver || state.stopped;
+                               state.isGameOver() || state.isStopped();
                     });
                     std::unique_lock<std::mutex> lock(messageQueue.mutex);
 
-                    messageQueue.movePending = false;
+                    messageQueue.clearMovePending();
 
-                    if (messageQueue.stopped) {
+                    if (messageQueue.isStopped()) {
                         running = false;
                     }
 
-                    if (messageQueue.gameOver) {
+                    if (messageQueue.isGameOver()) {
                         break;
                     }
                 }
@@ -215,9 +215,8 @@ GameWorkflowResult runGameWorkflow(ClientSession& session) {
             {
                 std::lock_guard<std::mutex> lock(messageQueue.mutex);
 
-                if (messageQueue.opponentDisconnected) {
-                    messageQueue.opponentDisconnected = false;
-                    messageQueue.resetGame();
+                if (messageQueue.isOpponentDisconnected()) {
+                    messageQueue.acknowledgeOpponentDisconnect();
 
                     opponentLeftDuringGame = true;
                 }
@@ -238,14 +237,13 @@ GameWorkflowResult runGameWorkflow(ClientSession& session) {
             // Wait until the GAME_OVER notification is processed.
             {
                 waitForClientState(messageQueue, [](const auto& state) {
-                    return state.gameOverMessageReceived ||
-                           state.opponentDisconnected || state.stopped;
+                    return state.isGameOverMessageReceived() ||
+                           state.isOpponentDisconnected() || state.isStopped();
                 });
                 std::unique_lock<std::mutex> lock(messageQueue.mutex);
 
-                if (messageQueue.opponentDisconnected) {
-                    messageQueue.opponentDisconnected = false;
-                    messageQueue.resetGame();
+                if (messageQueue.isOpponentDisconnected()) {
+                    messageQueue.acknowledgeOpponentDisconnect();
 
                     inRoom = false;
                     currentRoomId = 0;
@@ -253,7 +251,7 @@ GameWorkflowResult runGameWorkflow(ClientSession& session) {
                     std::cout
                         << "\nOpponent left after the game. Returning to the room menu.\n";
                 }
-                else if (messageQueue.stopped) {
+                else if (messageQueue.isStopped()) {
                     running = false;
                 }
             }

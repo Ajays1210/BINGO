@@ -31,8 +31,7 @@ int runClientApplication(int argc, char* argv[]) {
             {
                 std::lock_guard<std::mutex> lock(messageQueue.mutex);
 
-                messageQueue.stopped = true;
-                messageQueue.inputAvailable = false;
+                messageQueue.stop();
             }
 
             messageQueue.condition.notify_all();
@@ -88,8 +87,7 @@ int runClientApplication(int argc, char* argv[]) {
         {
             std::lock_guard<std::mutex> lock(messageQueue.mutex);
 
-            messageQueue.stopped = true;
-            messageQueue.inputAvailable = false;
+            messageQueue.stop();
         }
 
         messageQueue.condition.notify_all();
@@ -110,8 +108,7 @@ int runClientApplication(int argc, char* argv[]) {
         {
             std::lock_guard<std::mutex> lock(messageQueue.mutex);
 
-            messageQueue.stopped = true;
-            messageQueue.inputAvailable = false;
+            messageQueue.stop();
         }
 
         messageQueue.condition.notify_all();

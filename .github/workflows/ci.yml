@@ -7,6 +7,7 @@ on:
       - review/fix-all-priorities
       - review/complete-priority-fixes
       - review/accepted-socket-error-handling
+      - review/architecture-refactor
   pull_request:
     branches:
       - v2
