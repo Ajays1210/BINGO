@@ -19,15 +19,14 @@ RoomWorkflowResult runRoomWorkflow(ClientSession& session) {
             {
                 std::lock_guard<std::mutex> lock(messageQueue.mutex);
 
-                if (messageQueue.opponentDisconnected) {
-                    messageQueue.opponentDisconnected = false;
-                    messageQueue.resetGame();
+                if (messageQueue.isOpponentDisconnected()) {
+                    messageQueue.acknowledgeOpponentDisconnect();
 
                     opponentLeft = true;
                 }
 
-                if (messageQueue.gameStarted ||
-                    messageQueue.stopped) {
+                if (messageQueue.isGameStarted() ||
+                    messageQueue.isStopped()) {
                     break;
                 }
             }
@@ -65,9 +64,8 @@ RoomWorkflowResult runRoomWorkflow(ClientSession& session) {
                 {
                     std::lock_guard<std::mutex> lock(messageQueue.mutex);
 
-                    if (messageQueue.opponentDisconnected) {
-                        messageQueue.opponentDisconnected = false;
-                        messageQueue.resetGame();
+                    if (messageQueue.isOpponentDisconnected()) {
+                        messageQueue.acknowledgeOpponentDisconnect();
 
                         opponentLeft = true;
                     }
@@ -111,9 +109,8 @@ RoomWorkflowResult runRoomWorkflow(ClientSession& session) {
             {
                 std::lock_guard<std::mutex> lock(messageQueue.mutex);
 
-                if (messageQueue.opponentDisconnected) {
-                    messageQueue.opponentDisconnected = false;
-                    messageQueue.resetGame();
+                if (messageQueue.isOpponentDisconnected()) {
+                    messageQueue.acknowledgeOpponentDisconnect();
 
                     disconnectedAfterInput = true;
                 }
@@ -255,23 +252,21 @@ RoomWorkflowResult runRoomWorkflow(ClientSession& session) {
                 std::cout << "Waiting for the other player...\n";
 
                 waitForClientState(messageQueue, [](const auto& state) {
-                    return state.gameStarted || state.opponentDisconnected ||
-                           state.stopped;
+                    return state.isGameStarted() || state.isOpponentDisconnected() ||
+                           state.isStopped();
                 });
 
                 std::unique_lock<std::mutex> lock(messageQueue.mutex);
 
-                if (messageQueue.opponentDisconnected) {
-                    messageQueue.opponentDisconnected = false;
-
-                    messageQueue.resetGame();
+                if (messageQueue.isOpponentDisconnected()) {
+                    messageQueue.acknowledgeOpponentDisconnect();
 
                     inRoom = false;
                     currentRoomId = 0;
 
                     std::cout << "\nOpponent left the room. You can create or join another room.\n";
                 }
-                else if (messageQueue.stopped) {
+                else if (messageQueue.isStopped()) {
                     running = false;
                 }
 
@@ -297,8 +292,8 @@ RoomWorkflowResult runRoomWorkflow(ClientSession& session) {
 
         {
             std::lock_guard<std::mutex> lock(messageQueue.mutex);
-            if (messageQueue.stopped) return RoomWorkflowResult::ConnectionStopped;
-            if (messageQueue.gameStarted) return RoomWorkflowResult::StartGame;
+            if (messageQueue.isStopped()) return RoomWorkflowResult::ConnectionStopped;
+            if (messageQueue.isGameStarted()) return RoomWorkflowResult::StartGame;
         }
         return RoomWorkflowResult::Exit;
 }
