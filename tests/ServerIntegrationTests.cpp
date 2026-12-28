@@ -518,6 +518,19 @@ void runIntegrationTest() {
 
         const Message restoredStart = receiveGameStart(resumedPlayerOne);
         verifyGameStart(restoredStart, playerOneId);
+        require(
+            restoredStart.payload.at("board") == startOne.payload.at("board"),
+            "Reconnect did not restore the original player board"
+        );
+        require(
+            restoredStart.payload.at("current_player_id") ==
+                startOne.payload.at("current_player_id"),
+            "Reconnect did not restore the current turn"
+        );
+        require(
+            restoredStart.payload.at("room_id").get<std::uint64_t>() == roomId,
+            "Reconnect did not restore the original room ID"
+        );
         const Message restoredState = receiveExpected(
             resumedPlayerOne, MessageType::GAME_STATE,
             "Restored game state"
