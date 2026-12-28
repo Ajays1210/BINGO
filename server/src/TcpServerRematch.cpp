@@ -4,12 +4,9 @@
 #include "bingo/server/Game.h"
 #include "bingo/server/Room.h"
 
-#include <nlohmann/json.hpp>
-
 #include <cstddef>
 #include <cstdint>
 #include <iostream>
-#include <memory>
 #include <mutex>
 #include <stdexcept>
 #include <string>
@@ -30,6 +27,7 @@ void TcpServer::handleRematch(
 
     bool validRequest = false;
     bool gameRestarted = false;
+    bool newVote = false;
 
     const std::uint64_t roomId = locked.id;
 
@@ -37,12 +35,13 @@ void TcpServer::handleRematch(
         std::pair<std::uint64_t, bingo::protocol::Message>
     > outgoingMessages;
 
-    {
+    if (locked.id != 0) {
         std::lock_guard<std::mutex> lock(roomMembershipMutex);
         const auto status = lobby.requestRematch(playerId);
 
         validRequest = status != Lobby::RematchStatus::UNAVAILABLE;
         gameRestarted = status == Lobby::RematchStatus::STARTED;
+        newVote = status == Lobby::RematchStatus::WAITING;
 
         if (validRequest) {
             const Room& room = locked.state->room;
@@ -73,8 +72,8 @@ void TcpServer::handleRematch(
                         makeGameStart(room, roomPlayer.playerId, *board,
                                       game->getCurrentPlayerId()));
                 }
-                else if (roomPlayer.playerId != playerId) {
-                    // The requester already has a reply.
+                else if (newVote && roomPlayer.playerId != playerId) {
+                    // Only the first vote from a player notifies the opponent.
                     bingo::protocol::Message notice;
                     notice.type = bingo::protocol::MessageType::REMATCH;
                     notice.payload = {
@@ -90,18 +89,14 @@ void TcpServer::handleRematch(
     }
 
     if (!validRequest) {
-        result.type =
-            bingo::protocol::MessageType::ERROR_MESSAGE;
-
+        result.type = bingo::protocol::MessageType::ERROR_MESSAGE;
         result.payload = {
             {"message",
              "Rematch is unavailable. The game may not be over."}
         };
 
         if (!sendToPlayer(playerId, result)) {
-            throw std::runtime_error(
-                "Failed to send rematch error"
-            );
+            throw std::runtime_error("Failed to send rematch error");
         }
 
         return;
@@ -109,27 +104,23 @@ void TcpServer::handleRematch(
 
     for (const auto& [recipientId, outgoingMessage] :
          outgoingMessages) {
-
         if (sendToPlayer(recipientId, outgoingMessage)) {
             continue;
         }
 
-        // A failed send to the requester means its own connection
-        // is gone, so normal handler cleanup should run.
+        // A failed send to the requester means its own connection is gone,
+        // so normal handler cleanup should run.
         if (recipientId == playerId) {
             throw std::runtime_error(
-                "Failed to send rematch response to requesting player"
-            );
+                "Failed to send rematch response to requesting player");
         }
 
-        // The opponent is likely disconnecting. Do not disconnect
-        // the healthy requester because of the opponent's failure.
+        // The opponent is likely disconnecting. Do not disconnect the
+        // healthy requester because of the opponent's failed notification.
         if (outgoingMessage.type ==
             bingo::protocol::MessageType::GAME_START) {
             return;
         }
-
-        // A waiting notification to the opponent is nonessential.
     }
 
     if (gameRestarted) {
@@ -144,7 +135,7 @@ void TcpServer::handleRematch(
                       << "New game started in Room "
                       << roomId << ".\n";
         }
-        else {
+        else if (newVote) {
             std::cout << "Player " << playerId
                       << " requested a rematch in Room "
                       << roomId << ".\n";
