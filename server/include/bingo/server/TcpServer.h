@@ -176,7 +176,8 @@ namespace bingo::server {
         );
 
         bingo::protocol::Message makeGameStart(
-            const Room& room,
+            const std::array<RoomPlayer, Room::MAX_PLAYERS>& players,
+            std::uint64_t roomId,
             std::uint64_t recipientId,
             const Game::Board& board,
             std::uint64_t currentPlayerId
