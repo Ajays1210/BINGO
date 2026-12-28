@@ -123,43 +123,28 @@ int main() try {
         joinOldRoom.payload = {{"room_id", oldRoom}};
         observer.sendMessage(joinOldRoom);
 
-        Message joinResult;
-        bool gotJoinResult = false;
-        bool gotDisconnectNotice = false;
-
-        while (!gotJoinResult ||
-               (joinResult.type == MessageType::ROOM_JOINED &&
-                !gotDisconnectNotice)) {
-            const auto message =
-                receiveSkippingJoin(observer, std::chrono::seconds(3));
-
-            if (message.requestId == 30 &&
-                (message.type == MessageType::ROOM_JOINED ||
-                 message.type == MessageType::ERROR_MESSAGE)) {
-                require(!gotJoinResult,
-                        "Duplicate join response after simultaneous disconnect");
-                joinResult = message;
-                gotJoinResult = true;
-            }
-            else if (message.type == MessageType::PLAYER_DISCONNECTED) {
-                require(!gotDisconnectNotice,
-                        "Duplicate cleanup notice after simultaneous disconnect");
-                gotDisconnectNotice = true;
-            }
-            else {
-                throw std::runtime_error(
-                    "Unexpected message after simultaneous disconnect");
-            }
-        }
+        const auto joinResult =
+            receiveSkippingJoin(observer, std::chrono::seconds(3));
+        require(joinResult.requestId == 30 &&
+                    (joinResult.type == MessageType::ROOM_JOINED ||
+                     joinResult.type == MessageType::ERROR_MESSAGE),
+                "Join response did not arrive before disconnect notification");
 
         if (joinResult.type == MessageType::ROOM_JOINED) {
-            require(gotDisconnectNotice,
-                    "Joined observer did not receive room cleanup notice");
+            receive(observer, MessageType::PLAYER_DISCONNECTED,
+                    "cleanup after simultaneous disconnect");
         }
         else {
-            require(joinResult.type == MessageType::ERROR_MESSAGE &&
-                        !gotDisconnectNotice,
-                    "Stale room membership remained after simultaneous disconnect");
+            try {
+                static_cast<void>(
+                    receiveSkippingJoin(observer, std::chrono::milliseconds(100)));
+                throw std::runtime_error(
+                    "Rejected join received a stale room notification");
+            }
+            catch (const boost::system::system_error& error) {
+                require(error.code() == boost::asio::error::timed_out,
+                        "Observer connection failed after a rejected join");
+            }
         }
 
         const auto replacementRoom = createRoom(observer, 40);
