@@ -84,8 +84,8 @@ void testTimers() {
     std::thread serverThread([&server] { server.run(); });
 
     try {
-        TcpConnection first(io);
-        TcpConnection second(io);
+        TcpConnection first(serverIo);
+        TcpConnection second(serverIo);
         first.connect("127.0.0.1", server.getPort());
         second.connect("127.0.0.1", server.getPort());
         request(first, MessageType::CONNECT, {{"player_name", "first"}});
@@ -140,7 +140,7 @@ void testTimers() {
     std::thread serverThread([&server] { server.run(); });
 
     try {
-        TcpConnection host(io);
+        TcpConnection host(serverIo);
         host.connect("127.0.0.1", server.getPort());
         request(host, MessageType::CONNECT, {{"player_name", "host"}});
         request(host, MessageType::CREATE_ROOM);
