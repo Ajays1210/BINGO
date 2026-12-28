@@ -21,14 +21,15 @@
 namespace bingo::server {
 
 bingo::protocol::Message TcpServer::makeGameStart(
-    const Room& room,
+    const std::array<RoomPlayer, Room::MAX_PLAYERS>& players,
+    std::uint64_t roomId,
     std::uint64_t recipientId,
     const Game::Board& board,
     std::uint64_t currentPlayerId
 ) const {
     nlohmann::json gamePlayers = nlohmann::json::array();
 
-    for (const auto& roomPlayer : room.getPlayers()) {
+    for (const auto& roomPlayer : players) {
         gamePlayers.push_back({
             {"player_id", roomPlayer.playerId},
             {"player_name", roomPlayer.playerName}
@@ -38,7 +39,7 @@ bingo::protocol::Message TcpServer::makeGameStart(
     bingo::protocol::Message message;
     message.type = bingo::protocol::MessageType::GAME_START;
     message.payload = {
-        {"room_id", room.getRoomId()},
+        {"room_id", roomId},
         {"player_id", recipientId},
         {"players", gamePlayers},
         {"board", board},
@@ -66,7 +67,7 @@ void TcpServer::handlePlayerReady(
     bool gameStarting = false;
     const std::uint64_t roomId = locked.id;
     std::uint64_t currentPlayerId = 0;
-    std::optional<Room> room;
+    std::optional<std::array<RoomPlayer, Room::MAX_PLAYERS>> roomPlayers;
     std::array<Game::Board, Room::MAX_PLAYERS> boards{};
 
     {
@@ -77,14 +78,14 @@ void TcpServer::handlePlayerReady(
         }
 
         if (success) {
-            room = locked.state->room;
+            roomPlayers = locked.state->getPlayers();
 
             if (const auto& game = locked.state->game) {
                 currentPlayerId = game->getCurrentPlayerId();
 
                 for (std::size_t i = 0; i < Room::MAX_PLAYERS; ++i) {
                     const Game::Board* board =
-                        game->getBoard(room->getPlayers()[i].playerId);
+                        game->getBoard(roomPlayers->at(i).playerId);
 
                     if (board == nullptr) {
                         throw std::runtime_error(
@@ -100,7 +101,7 @@ void TcpServer::handlePlayerReady(
         }
     }
 
-    if (!success || !room.has_value()) {
+    if (!success || !roomPlayers.has_value()) {
         result.type = bingo::protocol::MessageType::ERROR_MESSAGE;
         result.payload = {
             {"message",
@@ -124,7 +125,7 @@ void TcpServer::handlePlayerReady(
         readyMessages;
 
     // Publish both READY notifications before any GAME_START messages.
-    for (const auto& roomPlayer : room->getPlayers()) {
+    for (const auto& roomPlayer : *roomPlayers) {
         bingo::protocol::Message readyMessage;
         readyMessage.type = bingo::protocol::MessageType::PLAYER_READY;
         readyMessage.requestId =
@@ -148,12 +149,12 @@ void TcpServer::handlePlayerReady(
 
     if (gameStarting) {
         for (std::size_t i = 0; i < Room::MAX_PLAYERS; ++i) {
-            const std::uint64_t recipientId = room->getPlayers()[i].playerId;
+            const std::uint64_t recipientId = roomPlayers->at(i).playerId;
 
             // A failed send means that player is disconnecting; their
             // cleanup removes the room. The healthy requester stays.
             sendToPlayer(recipientId, makeGameStart(
-                *room, recipientId, boards[i], currentPlayerId));
+                *roomPlayers, roomId, recipientId, boards[i], currentPlayerId));
         }
 
         restartTurnClock(locked, true);
