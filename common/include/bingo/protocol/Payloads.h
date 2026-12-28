@@ -1,6 +1,7 @@
 #ifndef BINGO_PROTOCOL_PAYLOADS_H
 #define BINGO_PROTOCOL_PAYLOADS_H
 
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <optional>
