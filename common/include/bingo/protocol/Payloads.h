@@ -200,9 +200,27 @@ struct PlayerJoinedNotification {
             return std::nullopt;
         }
 
+        std::optional<std::uint64_t> roomId;
+        if (payload.contains("room_id")) {
+            roomId = detail::readUnsigned(payload, "room_id");
+            if (!roomId || *roomId == 0) {
+                return std::nullopt;
+            }
+        }
+
+        std::optional<std::uint64_t> playerId;
+        if (payload.contains("player_id")) {
+            playerId = detail::readUnsigned(payload, "player_id");
+            if (!playerId || *playerId == 0) {
+                return std::nullopt;
+            }
+        }
+
         return PlayerJoinedNotification{
             payload.at("player_name").get<std::string>(),
-            payload.value("is_self", false)
+            payload.value("is_self", false),
+            roomId,
+            playerId
         };
     }
 
