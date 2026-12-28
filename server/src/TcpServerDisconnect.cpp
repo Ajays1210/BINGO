@@ -82,8 +82,7 @@ void TcpServer::cleanupClient(
     const auto playerName = context->playerName;
     const auto client = context->connection;
 
-    boost::system::error_code ignored;
-    context->handshakeTimer.cancel(ignored);
+    context->handshakeTimer.cancel();
 
     if (playerId != 0) {
         releaseRoom(playerId, playerName, "disconnected from the game");
