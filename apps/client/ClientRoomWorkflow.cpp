@@ -219,7 +219,10 @@ RoomWorkflowResult runRoomWorkflow(ClientSession& session) {
 
                 inRoom = false;
                 currentRoomId = 0;
-                messageQueue.setPhase(ClientPhase::Connected);
+                {
+                    std::lock_guard<std::mutex> lock(messageQueue.mutex);
+                    messageQueue.setPhase(ClientPhase::Connected);
+                }
                 std::cout << "\nYou left the room.\n";
                 continue;
             }
@@ -228,7 +231,10 @@ RoomWorkflowResult runRoomWorkflow(ClientSession& session) {
                 bingo::protocol::MessageType::ROOM_CREATED) {
 
                 inRoom = true;
-                messageQueue.setPhase(ClientPhase::InRoom);
+                {
+                    std::lock_guard<std::mutex> lock(messageQueue.mutex);
+                    messageQueue.setPhase(ClientPhase::InRoom);
+                }
 
                 currentRoomId =
                     response.payload.at("room_id")
