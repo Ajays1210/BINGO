@@ -61,7 +61,8 @@ TcpConnection::TcpConnection(boost::asio::io_context& ioContext)
 
     TcpConnection::TcpConnection(TcpSocket&& acceptedSocket)
         : socket(std::move(acceptedSocket)),
-          strand(boost::asio::make_strand(socket.get_executor())) {
+          strand(boost::asio::make_strand(socket.get_executor())),
+          writeTimer(socket.get_executor()) {
     if (socket.is_open()) {
         // Accepted sockets are configured once before asynchronous operations.
         socket.non_blocking(true);
@@ -491,12 +492,37 @@ void TcpConnection::startWrite() {
     }
 
     writeActive = true;
+    writeTimedOut = false;
     ++activeOperations;
 
     auto self = shared_from_this();
     auto frame = writeQueue.front().frame;
 
     try {
+        writeTimer.expires_after(ASYNC_SEND_TIMEOUT);
+        writeTimer.async_wait(
+            boost::asio::bind_executor(
+                strand,
+                [this, self](const boost::system::error_code& error) {
+                    if (error || !writeActive || asyncClosing) {
+                        return;
+                    }
+
+                    writeTimedOut = true;
+                    asyncClosing = true;
+                    publishedState.store(
+                        State::Closing,
+                        std::memory_order_release
+                    );
+
+                    boost::system::error_code ignored;
+                    socket.cancel(ignored);
+                    socket.shutdown(TcpSocket::shutdown_both, ignored);
+                    socket.close(ignored);
+                }
+            )
+        );
+
         boost::asio::async_write(
             socket,
             boost::asio::buffer(*frame),
@@ -506,8 +532,11 @@ void TcpConnection::startWrite() {
                     const boost::system::error_code& error,
                     std::size_t) {
 
+                    writeTimer.cancel();
+
                     if (writeQueue.empty()) {
                         writeActive = false;
+                        writeTimedOut = false;
                         operationFinished();
                         return;
                     }
@@ -518,9 +547,15 @@ void TcpConnection::startWrite() {
                     writeQueue.pop_front();
                     writeActive = false;
 
-                    invokeSafely(handler, error);
+                    const auto finalError = writeTimedOut
+                        ? boost::system::error_code(
+                              boost::asio::error::timed_out)
+                        : error;
+                    writeTimedOut = false;
 
-                    if (error) {
+                    invokeSafely(handler, finalError);
+
+                    if (finalError) {
                         asyncClosing = true;
 
                         publishedState.store(
@@ -544,14 +579,15 @@ void TcpConnection::startWrite() {
 
                     operationFinished();
 
-                    if (!error && !writeQueue.empty()) {
+                    if (!finalError && !writeQueue.empty()) {
                         startWrite();
                     }
                 }));
 
     } catch (...) {
         const auto error = currentExceptionError();
-
+        writeTimer.cancel();
+        writeTimedOut = false;
         writeActive = false;
 
         if (!writeQueue.empty()) {
@@ -623,6 +659,7 @@ boost::system::error_code TcpConnection::asyncClose(
                         resolver->cancel();
                     }
 
+                    writeTimer.cancel();
                     socket.cancel(ignored);
                     socket.shutdown(TcpSocket::shutdown_both, ignored);
                     socket.close(ignored);
