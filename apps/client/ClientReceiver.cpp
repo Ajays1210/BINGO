@@ -6,6 +6,7 @@
 #include <boost/asio.hpp>
 
 #include <iostream>
+#include <stdexcept>
 #include <utility>
 
 class ClientReceiveLoop
