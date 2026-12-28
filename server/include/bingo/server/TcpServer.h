@@ -4,7 +4,7 @@
 #include "bingo/protocol/Message.h"
 #include "bingo/server/Game.h"
 #include "bingo/server/Lobby.h"
-#include "bingo/server/RoomState.h"
+#include "bingo/server/Room.h"
 
 #include <boost/asio.hpp>
 
@@ -104,7 +104,7 @@ namespace bingo::server {
 
         struct LockedRoom {
             std::uint64_t id = 0;
-            std::shared_ptr<RoomState> state;
+            std::shared_ptr<Room> state;
             // Declared last so that it unlocks before state is released.
             std::unique_lock<std::mutex> lock;
         };
