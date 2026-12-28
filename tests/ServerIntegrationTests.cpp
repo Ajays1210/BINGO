@@ -543,7 +543,7 @@ void runIntegrationTest() {
         );
         require(
             restoredStart.payload.at("current_player_id") ==
-                startOne.payload.at("current_player_id"),
+                playerOneState.payload.at("next_player_id"),
             "Reconnect did not restore the current turn"
         );
         require(
