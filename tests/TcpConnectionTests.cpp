@@ -14,11 +14,6 @@
 #include <thread>
 #include <vector>
 
-#ifdef _WIN32
-#include <winsock2.h>
-#else
-#include <sys/ioctl.h>
-#endif
 
 using namespace std::chrono_literals;
 
@@ -40,44 +35,6 @@ bool readExactUntil(boost::asio::ip::tcp::socket& socket,
     return offset == size;
 }
 
-bool nativeBytesAvailable(
-    boost::asio::ip::tcp::socket::native_handle_type socket,
-    std::size_t& available) {
-#ifdef _WIN32
-    u_long bytes = 0;
-    if (ioctlsocket(socket, FIONREAD, &bytes) != 0) {
-        return false;
-    }
-    available = static_cast<std::size_t>(bytes);
-#else
-    int bytes = 0;
-    if (ioctl(socket, FIONREAD, &bytes) != 0 || bytes < 0) {
-        return false;
-    }
-    available = static_cast<std::size_t>(bytes);
-#endif
-    return true;
-}
-
-bool waitForAvailableBytes(
-    boost::asio::ip::tcp::socket::native_handle_type socket,
-    std::size_t expected,
-    bool shouldBeAvailable,
-    std::chrono::steady_clock::duration timeout) {
-    const auto deadline = std::chrono::steady_clock::now() + timeout;
-    while (std::chrono::steady_clock::now() < deadline) {
-        std::size_t available = 0;
-        if (!nativeBytesAvailable(socket, available)) {
-            return false;
-        }
-        if ((shouldBeAvailable && available >= expected) ||
-            (!shouldBeAvailable && available == 0)) {
-            return true;
-        }
-        std::this_thread::sleep_for(1ms);
-    }
-    return false;
-}
 }
 
 int main() {
@@ -497,17 +454,17 @@ int main() {
                 [&closedPromise](const auto& error) {
                     if (!error) closedPromise.set_value();
                 });
-            const bool closed =
+            const bool closeCompleted =
                 closedFuture.wait_for(2s) == std::future_status::ready;
             invalidWork.reset();
             invalidThread.join();
             invalidPeer.close();
 
-            if (!rejected || !closed) {
+            if (!rejected || !closeCompleted) {
                 std::cerr << description
                           << " incoming frame was not rejected cleanly\\n";
             }
-            return rejected && closed;
+            return rejected && closeCompleted;
         };
 
         const std::array<std::uint8_t, 4> zeroLengthHeader = {
