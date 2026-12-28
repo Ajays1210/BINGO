@@ -3,6 +3,7 @@
 #include "bingo/logging/Logger.h"
 #include "bingo/network/TcpConnection.h"
 
+#include <mutex>
 #include <stdexcept>
 #include <utility>
 #include <vector>
