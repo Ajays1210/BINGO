@@ -122,19 +122,6 @@ namespace bingo::server {
         void runTimers();
         void skipExpiredTurns();
         void closeIdleClients();
-        void publishMove(
-            const LockedRoom& room,
-            std::uint64_t callerId,
-            int calledNumber,
-            std::uint64_t requestId,
-            std::uint64_t nextTurnId
-        );
-        void sendError(
-            std::uint64_t playerId,
-            std::uint64_t requestId,
-            const std::string& text
-        );
-
         // Protects console output only; do not nest it with registry locks.
         std::mutex outputMutex;
 
