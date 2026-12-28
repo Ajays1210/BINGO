@@ -26,8 +26,18 @@ RoomWorkflowResult runRoomWorkflow(ClientSession& session) {
                     opponentLeft = true;
                 }
 
-                if (messageQueue.isGameStarted() ||
-                    messageQueue.isStopped()) {
+                if (messageQueue.resumedRoom) {
+                    inRoom = true;
+                    currentRoomId = messageQueue.currentRoomId;
+                    messageQueue.resumedRoom = false;
+                }
+
+                if (messageQueue.isGameStarted()) {
+                    inRoom = true;
+                    currentRoomId = messageQueue.currentRoomId;
+                    break;
+                }
+                if (messageQueue.isStopped()) {
                     break;
                 }
             }
