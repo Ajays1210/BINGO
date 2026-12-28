@@ -472,6 +472,41 @@ private:
                 }
 
                 else if (message.type ==
+                         bingo::protocol::MessageType::PLAYER_CONNECTION_LOST) {
+                    const auto notification =
+                        bingo::protocol::PlayerDisconnectedNotification::fromJson(
+                            message.payload
+                        );
+                    if (!notification) {
+                        throw std::runtime_error("Invalid PLAYER_CONNECTION_LOST payload");
+                    }
+                    std::lock_guard<std::mutex> outputLock(
+                        bingo::platform::TerminalInput::outputMutex()
+                    );
+                    std::cout << "\nOpponent temporarily disconnected. "
+                                 "The game is paused while they reconnect.\n";
+                    if (notification->message) {
+                        std::cout << *notification->message << '\n';
+                    }
+                }
+
+                else if (message.type ==
+                         bingo::protocol::MessageType::PLAYER_RECONNECTED) {
+                    const auto notification =
+                        bingo::protocol::PlayerJoinedNotification::fromJson(
+                            message.payload
+                        );
+                    if (!notification) {
+                        throw std::runtime_error("Invalid PLAYER_RECONNECTED payload");
+                    }
+                    std::lock_guard<std::mutex> outputLock(
+                        bingo::platform::TerminalInput::outputMutex()
+                    );
+                    std::cout << "\nOpponent " << notification->playerName
+                              << " reconnected. The game has resumed.\n";
+                }
+
+                else if (message.type ==
                          bingo::protocol::MessageType::PLAYER_DISCONNECTED) {
 
                     // Step 1: Print the complete disconnection screen first.
