@@ -173,7 +173,8 @@ bingo::protocol::Message waitForResponse(
 
 std::optional<std::string> readMenuInput(
     ClientMessageQueue& messageQueue,
-    const std::string& prompt
+    const std::string& prompt,
+    bool stopOnRestore
 ) {
     TerminalInputActivity activity(messageQueue);
     bingo::platform::TerminalInput terminalInput;
@@ -184,7 +185,9 @@ std::optional<std::string> readMenuInput(
             std::lock_guard<std::mutex> lock(messageQueue.mutex);
 
             if (messageQueue.isStopped() ||
-                messageQueue.isOpponentDisconnected()) {
+                messageQueue.isOpponentDisconnected() ||
+                (stopOnRestore && (messageQueue.resumedRoom ||
+                                   messageQueue.isGameStarted()))) {
                 return bingo::platform::InputState::STOP;
             }
 
@@ -210,7 +213,8 @@ void receiveKeyboardInput(
                     std::lock_guard<std::mutex> lock(messageQueue.mutex);
 
                     if (messageQueue.isStopped() ||
-                        messageQueue.isGameOver()) {
+                        messageQueue.isGameOver() ||
+                        messageQueue.isOpponentDisconnected()) {
                         return bingo::platform::InputState::STOP;
                     }
 
@@ -234,7 +238,8 @@ void receiveKeyboardInput(
                 std::lock_guard<std::mutex> lock(messageQueue.mutex);
 
                 if (messageQueue.isStopped() ||
-                    messageQueue.isGameOver()) {
+                    messageQueue.isGameOver() ||
+                        messageQueue.isOpponentDisconnected()) {
                     break;
                 }
 

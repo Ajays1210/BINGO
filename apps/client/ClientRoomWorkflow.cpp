@@ -67,8 +67,19 @@ RoomWorkflowResult runRoomWorkflow(ClientSession& session) {
 
             auto choiceInput = readMenuInput(
                 messageQueue,
-                "\nEnter your choice: "
+                "\nEnter your choice: ",
+                true
             );
+
+            // A restored room or game can arrive while the menu is waiting.
+            const auto restored = [&] {
+                std::lock_guard<std::mutex> lock(messageQueue.mutex);
+                return !messageQueue.isStopped() &&
+                       (messageQueue.resumedRoom || messageQueue.isGameStarted());
+            };
+            if (restored()) {
+                continue;
+            }
 
             if (!choiceInput.has_value()) {
 
@@ -155,8 +166,13 @@ RoomWorkflowResult runRoomWorkflow(ClientSession& session) {
             else if (!inRoom && choice == 2) {
                 auto roomIdInput = readMenuInput(
     messageQueue,
-    "Enter room ID: "
+    "Enter room ID: ",
+    true
 );
+
+                if (restored()) {
+                    continue;
+                }
 
                 if (!roomIdInput.has_value()) {
                     running = false;
@@ -257,7 +273,10 @@ RoomWorkflowResult runRoomWorkflow(ClientSession& session) {
                      bingo::protocol::MessageType::ROOM_JOINED) {
 
                 inRoom = true;
-                messageQueue.setPhase(ClientPhase::InRoom);
+                {
+                    std::lock_guard<std::mutex> lock(messageQueue.mutex);
+                    messageQueue.setPhase(ClientPhase::InRoom);
+                }
 
                 std::cout << "\nJoined room successfully!\n";
             }

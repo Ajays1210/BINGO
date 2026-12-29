@@ -12,6 +12,7 @@
 #include <future>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <cstdlib>
 #include <iostream>
 #include <limits>
@@ -26,22 +27,26 @@ ClientConnection::ClientConnection()
 
 namespace {
 
-std::filesystem::path sessionFilePath() {
+std::filesystem::path sessionFilePath(
+    const std::string& server, std::uint16_t port, const std::string& name
+) {
+    const std::string file = "session-" + std::to_string(std::hash<std::string>{}(
+        server + '\n' + std::to_string(port) + '\n' + name)) + ".txt";
 #ifdef _WIN32
     const char* base = std::getenv("APPDATA");
     if (base == nullptr || *base == '\0') return {};
-    return std::filesystem::path(base) / "BINGO" / "session.txt";
+    return std::filesystem::path(base) / "BINGO" / file;
 #else
     const char* base = std::getenv("HOME");
     if (base == nullptr || *base == '\0') return {};
-    return std::filesystem::path(base) / ".config" / "bingo" / "session.txt";
+    return std::filesystem::path(base) / ".config" / "bingo" / file;
 #endif
 }
 
 std::string loadResumeToken(
     const std::string& server, std::uint16_t port, const std::string& name
 ) {
-    const auto path = sessionFilePath();
+    const auto path = sessionFilePath(server, port, name);
     if (path.empty()) return {};
     std::ifstream input(path);
     std::string savedServer, savedName, token;
@@ -57,7 +62,7 @@ void saveResumeToken(
     const std::string& server, std::uint16_t port,
     const std::string& name, const std::string& token
 ) {
-    const auto path = sessionFilePath();
+    const auto path = sessionFilePath(server, port, name);
     if (path.empty() || token.empty()) return;
     std::error_code error;
     std::filesystem::create_directories(path.parent_path(), error);
@@ -103,6 +108,19 @@ ConnectionStartResult ClientConnection::start(
 
             (void)signal;
 
+            // Ctrl+C is a deliberate exit, so leave the room before closing.
+            if (authenticated) {
+                bingo::protocol::Message leave;
+                leave.type = bingo::protocol::MessageType::LEAVE_ROOM;
+                leave.requestId = 0x7fffffff;
+                tcpConnection->asyncSendMessage(
+                    leave,
+                    [connection = tcpConnection](
+                        const boost::system::error_code&) {
+                        (void)connection->asyncClose();
+                    });
+            }
+
             if (const auto queue = weakMessages.lock()) {
                 {
                     std::lock_guard<std::mutex> lock(queue->mutex);
@@ -114,7 +132,9 @@ ConnectionStartResult ClientConnection::start(
             }
 
             // Interrupt pending connection, send, and receive operations.
-            (void)tcpConnection->asyncClose();
+            if (!authenticated) {
+                (void)tcpConnection->asyncClose();
+            }
         }
     );
 
@@ -288,6 +308,8 @@ ConnectionStartResult ClientConnection::start(
         throw std::runtime_error("Invalid CONNECTED response payload");
     }
 
+    authenticated = true;
+
     const std::uint64_t playerId = connected->playerId;
     if (connected->resumeToken) {
         saveResumeToken(
@@ -299,6 +321,20 @@ ConnectionStartResult ClientConnection::start(
     if (connected->resumed) {
         std::cout << "Previous game session restored.\n";
     }
+    else if (!resumeToken.empty() && !connected->resumeToken) {
+        std::cout << "Your earlier session is still connected, so this is a "
+                     "new one. If that connection was lost, restart the client "
+                     "in a few seconds to resume it.\n";
+    }
+    // Let the restored room or game arrive before drawing any menu.
+    if (connected->resumed) {
+        std::unique_lock<std::mutex> lock(messages->mutex);
+        messages->condition.wait_for(lock, std::chrono::milliseconds(500), [&] {
+            return messages->resumedRoom || messages->isGameStarted() ||
+                   messages->isStopped();
+        });
+    }
+
     std::cout << "Player ID: " << playerId << '\n';
 
     std::cout << "Player name: "
