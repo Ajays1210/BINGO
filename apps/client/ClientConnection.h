@@ -7,6 +7,7 @@
 
 #include <boost/asio.hpp>
 
+#include <atomic>
 #include <memory>
 #include <optional>
 #include <string>
@@ -16,7 +17,7 @@ struct ConnectionStartResult {
     bool connected = false;
     int exitCode = 0;
     std::uint64_t playerId = 0;
-    std::string resumeToken;
+    std::string resumeToken{};
     bool resumed = false;
 };
 
@@ -48,6 +49,7 @@ private:
     std::thread ioThread;
 
     bool asyncStarted = false;
+    std::atomic<bool> authenticated{false};
 
     std::shared_ptr<ClientReceiveLoop> receiver;
 };

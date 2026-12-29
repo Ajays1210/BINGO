@@ -157,6 +157,7 @@ void TcpServer::handleConnect(
     std::uint64_t playerId = 0;
     std::string resumeToken;
     bool resumed = false;
+    bool previousSessionActive = false;
     auto session = std::make_shared<ClientSession>();
     session->connection = context->connection;
     session->lastActive.store(
@@ -178,13 +179,18 @@ void TcpServer::handleConnect(
                 playerId = tokenIt->second.playerId;
                 const auto playerIt = players.find(playerId);
                 if (playerIt == players.end() ||
-                    playerIt->second != playerName ||
-                    clientSessions.count(playerId) != 0) {
+                    playerIt->second != playerName) {
                     throw std::runtime_error("Player session cannot be resumed");
                 }
-                resumeTokens.erase(tokenIt);
-                resumed = true;
-                resumeCandidate = true;
+                if (clientSessions.count(playerId) != 0) {
+                    // A second client with the same saved token, or a drop
+                    // not noticed yet. Keep the original session untouched.
+                    previousSessionActive = true;
+                } else {
+                    resumeTokens.erase(tokenIt);
+                    resumed = true;
+                    resumeCandidate = true;
+                }
             }
         }
         if (!resumeCandidate) {
@@ -193,14 +199,19 @@ void TcpServer::handleConnect(
         }
         disconnectedPlayers.erase(playerId);
 
-        do {
-            resumeToken = createResumeToken();
-        } while (resumeTokens.count(resumeToken) != 0);
+        // No token in this case, so the client keeps the one it already saved.
+        if (!previousSessionActive) {
+            do {
+                resumeToken = createResumeToken();
+            } while (resumeTokens.count(resumeToken) != 0);
+        }
         clientSessions[playerId] = session;
         playerContexts[playerId] = context;
-        resumeTokens.emplace(resumeToken, DisconnectedPlayer{
-            playerId, std::chrono::steady_clock::time_point::max()
-        });
+        if (!resumeToken.empty()) {
+            resumeTokens.emplace(resumeToken, DisconnectedPlayer{
+                playerId, std::chrono::steady_clock::time_point::max()
+            });
+        }
         connectedPlayers = clientSessions.size();
     }
 
@@ -227,7 +238,8 @@ void TcpServer::handleConnect(
         "success",
         resumed ? "Reconnected to your previous BINGO session"
                 : "Connected to BINGO Server",
-        resumeToken,
+        resumeToken.empty() ? std::nullopt
+                            : std::optional<std::string>(resumeToken),
         resumed
     }.toJson();
 
@@ -326,15 +338,10 @@ void TcpServer::restoreResumedSession(std::uint64_t playerId) {
             for (const auto& row : *board) {
                 stateBoard.emplace_back(row.begin(), row.end());
             }
-            const auto caller = game.getCurrentPlayerId() == playerId
-                ? room.state->getPlayers()[0].playerId == playerId
-                    ? room.state->getPlayers()[1].playerId
-                    : room.state->getPlayers()[0].playerId
-                : game.getCurrentPlayerId();
             bingo::protocol::Message state;
             state.type = bingo::protocol::MessageType::GAME_STATE;
             state.payload = bingo::protocol::GameStateNotification{
-                caller, history.back(), game.getCurrentPlayerId(),
+                game.getLastCallerId(), history.back(), game.getCurrentPlayerId(),
                 game.getCompletedLines(playerId), game.isGameOver(),
                 std::move(stateBoard), history, room.id, playerId,
                 game.isTie(), game.getWinnerId()
@@ -364,6 +371,21 @@ void TcpServer::restoreResumedSession(std::uint64_t playerId) {
             playerName, false, room.id, playerId
         }.toJson();
         sendToPlayer(other.playerId, notice);
+
+        bool otherOffline = false;
+        {
+            std::lock_guard<std::mutex> lock(playersMutex);
+            otherOffline = disconnectedPlayers.count(other.playerId) != 0;
+        }
+        if (otherOffline) {
+            bingo::protocol::Message lost;
+            lost.type = bingo::protocol::MessageType::PLAYER_CONNECTION_LOST;
+            lost.payload = bingo::protocol::PlayerDisconnectedNotification{
+                other.playerName + " is still disconnected.",
+                room.id, other.playerId, other.playerName
+            }.toJson();
+            sendToPlayer(playerId, lost);
+        }
         break;
     }
 }

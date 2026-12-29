@@ -517,3 +517,20 @@ add_test(NAME RoomNotificationTests
 )
 
 set_tests_properties(RoomNotificationTests PROPERTIES TIMEOUT 60)
+
+# Regression tests for resumed game state and duplicate saved tokens
+add_executable(bingo_reconnect_fix_tests
+        tests/ReconnectFixTests.cpp
+)
+
+target_link_libraries(bingo_reconnect_fix_tests PRIVATE
+        bingo_server_core
+)
+
+set_project_options(bingo_reconnect_fix_tests)
+
+add_test(NAME ReconnectFixTests
+        COMMAND bingo_reconnect_fix_tests
+)
+
+set_tests_properties(ReconnectFixTests PROPERTIES TIMEOUT 30)
