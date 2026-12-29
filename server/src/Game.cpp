@@ -230,6 +230,7 @@ Game::MoveResult Game::makeMove(
     // Accept the move.
     calledNumbers[number] = true;
     numberHistory.push_back(number);
+    lastCallerId = playerId;
 
     // Update completed lines for both players.
     for (std::size_t i = 0; i < players.size(); ++i) {
@@ -278,6 +279,10 @@ void Game::skipTurn() {
 
 std::uint64_t Game::getCurrentPlayerId() const {
     return players[currentTurn].playerId;
+}
+
+std::uint64_t Game::getLastCallerId() const {
+    return lastCallerId;
 }
 
 std::size_t Game::getStartingPlayerIndex() const {

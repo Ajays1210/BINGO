@@ -3,19 +3,11 @@
 
 #include <algorithm>
 #include <array>
-#include <cerrno>
-#include <chrono>
 #include <new>
 #include <stdexcept>
-#include <thread>
 #include <utility>
 
-#ifdef _WIN32
-#include <winsock2.h>
-#else
-#include <poll.h>
-#include <sys/socket.h>
-#endif
+
 
 namespace bingo::network {
 namespace {
@@ -64,36 +56,19 @@ struct ConnectCompletion {
 
 TcpConnection::TcpConnection(boost::asio::io_context& ioContext)
     : socket(ioContext),
-      strand(ioContext.get_executor()) {
+      strand(ioContext.get_executor()),
+      writeTimer(ioContext) {
 }
 
     TcpConnection::TcpConnection(TcpSocket&& acceptedSocket)
         : socket(std::move(acceptedSocket)),
-          strand(boost::asio::make_strand(socket.get_executor())) {
+          strand(boost::asio::make_strand(socket.get_executor())),
+          writeTimer(socket.get_executor()) {
     if (socket.is_open()) {
-        // Lets sendMessage enforce SEND_TIMEOUT on every platform.
-        boost::system::error_code ignored;
-        socket.non_blocking(true, ignored);
-        publishedState.store(State::Open);
+        // Accepted sockets are configured once before asynchronous operations.
+        socket.non_blocking(true);
+        publishedState.store(State::Open, std::memory_order_release);
     }
-}
-
-void TcpConnection::connect(const std::string& host, std::uint16_t port) {
-    Mode expected = Mode::Unselected;
-
-    if (!mode.compare_exchange_strong(expected, Mode::Synchronous) &&
-        expected == Mode::Asynchronous) {
-        throw std::logic_error(
-            "Cannot use synchronous connect in asynchronous mode");
-        }
-
-    boost::asio::ip::tcp::resolver syncResolver(socket.get_executor());
-    const auto endpoints = syncResolver.resolve(host, std::to_string(port));
-
-    boost::asio::connect(socket, endpoints);
-    socket.non_blocking(true);
-
-    publishedState.store(State::Open, std::memory_order_release);
 }
 
 void TcpConnection::asyncConnect(
@@ -112,11 +87,7 @@ void TcpConnection::asyncConnect(
 
     auto self = weak_from_this().lock();
 
-    Mode expected = Mode::Unselected;
-
-    if (!self ||
-        (!mode.compare_exchange_strong(expected, Mode::Asynchronous) &&
-         expected == Mode::Synchronous)) {
+    if (!self) {
         completion->complete(
             boost::asio::error::operation_not_supported);
         return;
@@ -232,312 +203,13 @@ void TcpConnection::asyncConnect(
     }
 }
 
-void TcpConnection::sendMessage(
-        const bingo::protocol::Message& message) {
-
-    Mode expected = Mode::Unselected;
-
-    if (!mode.compare_exchange_strong(expected, Mode::Synchronous) &&
-        expected == Mode::Asynchronous) {
-        throw std::logic_error(
-            "Cannot use synchronous send in asynchronous mode");
-        }
-
-    std::lock_guard<std::mutex> lock(sendCloseMutex);
-
-    const auto frame =
-        bingo::protocol::Frame::encode(message.serialize());
-
-    // Bound the send so that a peer which stops reading cannot block the
-    // caller (and every lock it holds) indefinitely.
-    const auto deadline = std::chrono::steady_clock::now() + SEND_TIMEOUT;
-    std::size_t sent = 0;
-
-    while (sent < frame.size()) {
-        if (std::chrono::steady_clock::now() >= deadline) {
-            // The stream now holds a partial frame, so it cannot be reused.
-            boost::system::error_code ignored;
-            socket.shutdown(TcpSocket::shutdown_both, ignored);
-            publishedState.store(State::Closing, std::memory_order_release);
-            throw boost::system::system_error(boost::asio::error::timed_out);
-        }
-
-        boost::system::error_code error;
-        const std::size_t written = socket.write_some(
-            boost::asio::buffer(frame.data() + sent, frame.size() - sent),
-            error);
-
-        if (error == boost::asio::error::would_block ||
-            error == boost::asio::error::try_again) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-            continue;
-            }
-
-        if (error && error != boost::asio::error::interrupted) {
-            throw boost::system::system_error(error);
-        }
-
-        sent += written;
-    }
-}
-
-bingo::protocol::Message TcpConnection::receiveMessage(
-    std::chrono::milliseconds timeout) {
-
-    const bool hasDeadline =
-        timeout != std::chrono::milliseconds::max();
-
-    const auto deadline = hasDeadline
-        ? std::chrono::steady_clock::now() + timeout
-        : std::chrono::steady_clock::time_point::max();
-
-    Mode expected = Mode::Unselected;
-
-    if (!mode.compare_exchange_strong(expected, Mode::Synchronous) &&
-        expected == Mode::Asynchronous) {
-        throw std::logic_error(
-            "Cannot use synchronous receive in asynchronous mode");
-    }
-
-    // Read only when the socket is reported as readable.
-    // The short select timeout also lets shutdown() interrupt this loop
-    // on Windows, where socket.shutdown() may not release a blocked read.
-    const auto readExact =
-        [this, hasDeadline, deadline](
-            void* destination,
-            std::size_t length) {
-
-        auto* output = static_cast<std::uint8_t*>(destination);
-        std::size_t received = 0;
-
-        while (received < length) {
-
-            if (publishedState.load(std::memory_order_acquire) !=
-                State::Open) {
-                throw boost::system::system_error(
-                    boost::asio::error::operation_aborted);
-            }
-
-            auto waitDuration = std::chrono::milliseconds(50);
-
-            if (hasDeadline) {
-                const auto remaining =
-                    deadline - std::chrono::steady_clock::now();
-
-                if (remaining <=
-                    std::chrono::steady_clock::duration::zero()) {
-                    throw boost::system::system_error(
-                        boost::asio::error::timed_out);
-                }
-
-                waitDuration = std::min(
-                    waitDuration,
-                    std::chrono::duration_cast<
-                        std::chrono::milliseconds
-                    >(remaining));
-
-                if (waitDuration.count() == 0) {
-                    waitDuration = std::chrono::milliseconds(1);
-                }
-            }
-
-#ifdef _WIN32
-            const auto waitMicroseconds =
-                std::chrono::duration_cast<
-                    std::chrono::microseconds
-                >(waitDuration);
-
-            timeval selectTimeout{};
-
-            selectTimeout.tv_sec = static_cast<long>(
-                waitMicroseconds.count() / 1'000'000);
-
-            selectTimeout.tv_usec = static_cast<long>(
-                waitMicroseconds.count() % 1'000'000);
-
-            fd_set readSet;
-            FD_ZERO(&readSet);
-            FD_SET(socket.native_handle(), &readSet);
-
-            const int result = ::select(
-                0,
-                &readSet,
-                nullptr,
-                nullptr,
-                &selectTimeout);
-
-            if (result == SOCKET_ERROR) {
-                const int error = WSAGetLastError();
-
-                if (error == WSAEINTR) {
-                    continue;
-                }
-
-                throw boost::system::system_error(
-                    boost::system::error_code(
-                        error,
-                        boost::system::system_category()));
-            }
-#else
-            // poll() rather than select(): FD_SET cannot represent
-            // descriptors at or above FD_SETSIZE (usually 1024).
-            pollfd descriptor{};
-            descriptor.fd = socket.native_handle();
-            descriptor.events = POLLIN;
-
-            const int result = ::poll(
-                &descriptor,
-                1,
-                static_cast<int>(waitDuration.count()));
-
-            if (result < 0) {
-                if (errno == EINTR) {
-                    continue;
-                }
-
-                throw boost::system::system_error(
-                    boost::system::error_code(
-                        errno,
-                        boost::system::generic_category()));
-            }
-#endif
-
-            // No data arrived during this polling interval.
-            if (result == 0) {
-                if (hasDeadline &&
-                    std::chrono::steady_clock::now() >= deadline) {
-                    throw boost::system::system_error(
-                        boost::asio::error::timed_out);
-                }
-
-                continue;
-            }
-
-            if (publishedState.load(std::memory_order_acquire) !=
-                State::Open) {
-                throw boost::system::system_error(
-                    boost::asio::error::operation_aborted);
-            }
-
-            boost::system::error_code error;
-
-            const std::size_t bytesRead = socket.read_some(
-                boost::asio::buffer(
-                    output + received,
-                    length - received),
-                error);
-
-            // The socket is non-blocking, so "readable" can be a false alarm.
-            if (error == boost::asio::error::would_block ||
-                error == boost::asio::error::try_again) {
-                continue;
-            }
-
-            if (error) {
-                throw boost::system::system_error(error);
-            }
-
-            if (bytesRead == 0) {
-                throw boost::system::system_error(
-                    boost::asio::error::eof);
-            }
-
-            received += bytesRead;
-        }
-    };
-
-    std::array<std::uint8_t, 4> header{};
-
-    readExact(header.data(), header.size());
-
-    const std::uint32_t length =
-        (static_cast<std::uint32_t>(header[0]) << 24) |
-        (static_cast<std::uint32_t>(header[1]) << 16) |
-        (static_cast<std::uint32_t>(header[2]) << 8) |
-        static_cast<std::uint32_t>(header[3]);
-
-    if (length == 0) {
-        throw std::runtime_error("Received an empty frame");
-    }
-
-    if (length > bingo::protocol::Frame::MAX_FRAME_SIZE) {
-        throw std::length_error("Received an oversized frame");
-    }
-
-    std::string serializedMessage(length, '\0');
-
-    // The same deadline applies to both the header and message body.
-    readExact(
-        serializedMessage.data(),
-        serializedMessage.size());
-
-    std::string error;
-
-    auto message =
-        bingo::protocol::Message::deserialize(
-            serializedMessage,
-            error);
-
-    if (!message) {
-        throw std::runtime_error(
-            "Invalid protocol message: " + error);
-    }
-
-    return *message;
-}
 bool TcpConnection::isOpen() const {
     return publishedState.load(std::memory_order_acquire) == State::Open;
 }
-
-void TcpConnection::shutdown() {
-    Mode expected = Mode::Unselected;
-
-    if (!mode.compare_exchange_strong(expected, Mode::Synchronous) &&
-        expected == Mode::Asynchronous) {
-        throw std::logic_error("Use asyncClose in asynchronous mode");
-    }
-
-    std::lock_guard<std::mutex> lock(lifecycleMutex);
-
-    if (!socket.is_open()) {
-        publishedState.store(State::Closed, std::memory_order_release);
-        return;
-    }
-
-    boost::system::error_code ignored;
-    socket.shutdown(TcpSocket::shutdown_both, ignored);
-    publishedState.store(State::Closing, std::memory_order_release);
-}
-
-void TcpConnection::close() {
-    Mode expected = Mode::Unselected;
-
-    if (!mode.compare_exchange_strong(expected, Mode::Synchronous) &&
-        expected == Mode::Asynchronous) {
-        throw std::logic_error("Use asyncClose in asynchronous mode");
-    }
-
-    std::lock_guard<std::mutex> lifecycleLock(lifecycleMutex);
-    std::lock_guard<std::mutex> sendLock(sendCloseMutex);
-
-    if (socket.is_open()) {
-        boost::system::error_code error;
-
-        socket.shutdown(TcpSocket::shutdown_both, error);
-        socket.close(error);
-    }
-
-    publishedState.store(State::Closed, std::memory_order_release);
-}
-
 void TcpConnection::asyncReceiveMessage(MessageHandler handler) {
     auto self = weak_from_this().lock();
 
-    Mode expected = Mode::Unselected;
-
-    if (!self ||
-        (!mode.compare_exchange_strong(expected, Mode::Asynchronous) &&
-         expected == Mode::Synchronous)) {
+    if (!self) {
         invokeSafely(
             handler,
             boost::asio::error::operation_not_supported,
@@ -752,11 +424,7 @@ void TcpConnection::asyncSendMessage(
 
     auto self = weak_from_this().lock();
 
-    Mode expected = Mode::Unselected;
-
-    if (!self ||
-        (!mode.compare_exchange_strong(expected, Mode::Asynchronous) &&
-         expected == Mode::Synchronous)) {
+    if (!self) {
         invokeSafely(
             handler,
             boost::asio::error::operation_not_supported);
@@ -825,12 +493,39 @@ void TcpConnection::startWrite() {
     }
 
     writeActive = true;
+    writeTimedOut = false;
+    const auto generation = ++writeGeneration;
     ++activeOperations;
 
     auto self = shared_from_this();
     auto frame = writeQueue.front().frame;
 
     try {
+        writeTimer.expires_after(ASYNC_SEND_TIMEOUT);
+        writeTimer.async_wait(
+            boost::asio::bind_executor(
+                strand,
+                [this, self, generation](const boost::system::error_code& error) {
+                    if (error || generation != writeGeneration ||
+                        !writeActive || asyncClosing) {
+                        return;
+                    }
+
+                    writeTimedOut = true;
+                    asyncClosing = true;
+                    publishedState.store(
+                        State::Closing,
+                        std::memory_order_release
+                    );
+
+                    boost::system::error_code ignored;
+                    socket.cancel(ignored);
+                    socket.shutdown(TcpSocket::shutdown_both, ignored);
+                    socket.close(ignored);
+                }
+            )
+        );
+
         boost::asio::async_write(
             socket,
             boost::asio::buffer(*frame),
@@ -840,8 +535,11 @@ void TcpConnection::startWrite() {
                     const boost::system::error_code& error,
                     std::size_t) {
 
+                    writeTimer.cancel();
+
                     if (writeQueue.empty()) {
                         writeActive = false;
+                        writeTimedOut = false;
                         operationFinished();
                         return;
                     }
@@ -852,9 +550,15 @@ void TcpConnection::startWrite() {
                     writeQueue.pop_front();
                     writeActive = false;
 
-                    invokeSafely(handler, error);
+                    const auto finalError = writeTimedOut
+                        ? boost::system::error_code(
+                              boost::asio::error::timed_out)
+                        : error;
+                    writeTimedOut = false;
 
-                    if (error) {
+                    invokeSafely(handler, finalError);
+
+                    if (finalError) {
                         asyncClosing = true;
 
                         publishedState.store(
@@ -878,14 +582,15 @@ void TcpConnection::startWrite() {
 
                     operationFinished();
 
-                    if (!error && !writeQueue.empty()) {
+                    if (!finalError && !writeQueue.empty()) {
                         startWrite();
                     }
                 }));
 
     } catch (...) {
         const auto error = currentExceptionError();
-
+        writeTimer.cancel();
+        writeTimedOut = false;
         writeActive = false;
 
         if (!writeQueue.empty()) {
@@ -912,11 +617,7 @@ boost::system::error_code TcpConnection::asyncClose(
 
     auto self = weak_from_this().lock();
 
-    Mode expected = Mode::Unselected;
-
-    if (!self ||
-        (!mode.compare_exchange_strong(expected, Mode::Asynchronous) &&
-         expected == Mode::Synchronous)) {
+    if (!self) {
         invokeSafely(
             handler,
             boost::asio::error::operation_not_supported);
@@ -961,6 +662,7 @@ boost::system::error_code TcpConnection::asyncClose(
                         resolver->cancel();
                     }
 
+                    writeTimer.cancel();
                     socket.cancel(ignored);
                     socket.shutdown(TcpSocket::shutdown_both, ignored);
                     socket.close(ignored);

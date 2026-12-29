@@ -1,20 +1,13 @@
 #include "bingo/server/TcpServer.h"
 
+#include "bingo/logging/Logger.h"
 #include "bingo/protocol/Message.h"
-#include "bingo/server/Game.h"
-#include "bingo/server/Room.h"
 
-#include <nlohmann/json.hpp>
-
-#include <cstddef>
+#include <algorithm>
+#include <chrono>
 #include <cstdint>
-#include <iostream>
-#include <memory>
 #include <mutex>
 #include <stdexcept>
-#include <string>
-#include <utility>
-#include <vector>
 
 namespace bingo::server {
 
@@ -23,132 +16,70 @@ void TcpServer::handleRematch(
     const std::string& playerName,
     const bingo::protocol::Message& request
 ) {
-    const LockedRoom locked = lockRoomOf(playerId);
-
-    bingo::protocol::Message result;
-    result.requestId = request.requestId;
-
-    bool validRequest = false;
-    bool gameRestarted = false;
-
-    const std::uint64_t roomId = locked.id;
-
-    std::vector<
-        std::pair<std::uint64_t, bingo::protocol::Message>
-    > outgoingMessages;
+    const LockedRoom room = lockRoomOf(playerId);
+    LobbyProtocolAdapter::HandleResult result;
 
     {
         std::lock_guard<std::mutex> lock(roomMembershipMutex);
-        const auto status = lobby.requestRematch(playerId);
+        const auto turnSeconds =
+            std::chrono::duration_cast<std::chrono::seconds>(
+                config.turnTimeout
+            ).count();
 
-        validRequest = status != Lobby::RematchStatus::UNAVAILABLE;
-        gameRestarted = status == Lobby::RematchStatus::STARTED;
-
-        if (validRequest) {
-            const Room& room = locked.state->room;
-
-            result.type = bingo::protocol::MessageType::REMATCH;
-            result.payload = {
-                {"status", gameRestarted ? "started" : "waiting"},
-                {"message", gameRestarted
-                    ? "Rematch started"
-                    : "Waiting for the other player..."},
-                {"room_id", roomId}
-            };
-            outgoingMessages.emplace_back(playerId, result);
-
-            for (const auto& roomPlayer : room.getPlayers()) {
-                if (gameRestarted) {
-                    const auto& game = locked.state->game;
-                    const Game::Board* board =
-                        game->getBoard(roomPlayer.playerId);
-
-                    if (board == nullptr) {
-                        throw std::runtime_error(
-                            "Failed to retrieve rematch board");
-                    }
-
-                    outgoingMessages.emplace_back(
-                        roomPlayer.playerId,
-                        makeGameStart(room, roomPlayer.playerId, *board,
-                                      game->getCurrentPlayerId()));
-                }
-                else if (roomPlayer.playerId != playerId) {
-                    // The requester already has a reply.
-                    bingo::protocol::Message notice;
-                    notice.type = bingo::protocol::MessageType::REMATCH;
-                    notice.payload = {
-                        {"status", "waiting"},
-                        {"player_id", playerId},
-                        {"player_name", playerName},
-                        {"room_id", roomId}
-                    };
-                    outgoingMessages.emplace_back(roomPlayer.playerId, notice);
-                }
-            }
-        }
+        result = LobbyProtocolAdapter::handle(
+            lobby,
+            playerId,
+            playerName,
+            request,
+            static_cast<std::int64_t>(turnSeconds)
+        );
     }
 
-    if (!validRequest) {
-        result.type =
-            bingo::protocol::MessageType::ERROR_MESSAGE;
+    const bool validRequest =
+        !result.outgoingMessages.empty() &&
+        result.outgoingMessages.front().message.type ==
+            bingo::protocol::MessageType::REMATCH;
 
-        result.payload = {
-            {"message",
-             "Rematch is unavailable. The game may not be over."}
-        };
-
-        if (!sendToPlayer(playerId, result)) {
-            throw std::runtime_error(
-                "Failed to send rematch error"
-            );
+    const bool notifiedOpponent = std::any_of(
+        result.outgoingMessages.begin(),
+        result.outgoingMessages.end(),
+        [playerId](const LobbyProtocolAdapter::OutgoingMessage& outgoing) {
+            return outgoing.recipientId != playerId &&
+                   outgoing.message.type ==
+                       bingo::protocol::MessageType::REMATCH;
         }
+    );
 
-        return;
-    }
-
-    for (const auto& [recipientId, outgoingMessage] :
-         outgoingMessages) {
-
-        if (sendToPlayer(recipientId, outgoingMessage)) {
+    for (const auto& outgoing : result.outgoingMessages) {
+        if (sendToPlayer(outgoing.recipientId, outgoing.message)) {
             continue;
         }
 
-        // A failed send to the requester means its own connection
-        // is gone, so normal handler cleanup should run.
-        if (recipientId == playerId) {
+        if (outgoing.recipientId == playerId) {
             throw std::runtime_error(
                 "Failed to send rematch response to requesting player"
             );
         }
-
-        // The opponent is likely disconnecting. Do not disconnect
-        // the healthy requester because of the opponent's failure.
-        if (outgoingMessage.type ==
-            bingo::protocol::MessageType::GAME_START) {
-            return;
-        }
-
-        // A waiting notification to the opponent is nonessential.
     }
 
-    if (gameRestarted) {
-        restartTurnClock(locked, true);
+    if (!validRequest) {
+        return;
     }
 
-    {
-        std::lock_guard<std::mutex> lock(outputMutex);
+    if (result.updateTurnClock && room.id != 0) {
+        restartTurnClock(room, result.turnClockRunning);
+    }
 
-        if (gameRestarted) {
-            std::cout << "Both players requested a rematch. "
-                      << "New game started in Room "
-                      << roomId << ".\n";
-        }
-        else {
-            std::cout << "Player " << playerId
-                      << " requested a rematch in Room "
-                      << roomId << ".\n";
-        }
+    if (result.gameRestarted) {
+        bingo::logging::Logger::info(
+            "Both players requested a rematch; new game started in room ",
+            room.id, "."
+        );
+    }
+    else if (notifiedOpponent) {
+        bingo::logging::Logger::info(
+            "Player ", playerId, " requested a rematch in room ", room.id, "."
+        );
     }
 }
 

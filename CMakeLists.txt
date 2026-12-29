@@ -49,28 +49,14 @@ target_link_libraries(bingo_protocol PUBLIC
         nlohmann_json::nlohmann_json
 )
 
-# Shared networking and server library
+# Shared networking library used by both applications.
 add_library(bingo_network STATIC
         common/src/network/TcpConnection.cpp
         common/src/network/Discovery.cpp
-        server/src/TcpServer.cpp
-        server/src/TcpServerClient.cpp
-        server/src/TcpServerDisconnect.cpp
-        server/src/TcpServerMessaging.cpp
-        server/src/TcpServerRequests.cpp
-        server/src/TcpServerRoomRequests.cpp
-        server/src/TcpServerGameRequests.cpp
-        server/src/TcpServerRematch.cpp
-        server/src/TcpServerGameStart.cpp
-        server/src/TcpServerRooms.cpp
-        server/src/Room.cpp
-        server/src/Lobby.cpp
-        server/src/Game.cpp
 )
 
 target_include_directories(bingo_network PUBLIC
         common/include
-        server/include
 )
 
 target_link_libraries(bingo_network PUBLIC
@@ -79,7 +65,7 @@ target_link_libraries(bingo_network PUBLIC
         Threads::Threads
 )
 
-# Windows socket libraries (Winsock)
+# Boost.Asio's TCP implementation requires Winsock on Windows.
 if(WIN32)
     target_link_libraries(bingo_network PUBLIC
             ws2_32
@@ -87,13 +73,16 @@ if(WIN32)
     )
 endif()
 
+# Server implementation is maintained as a separate library.
+add_subdirectory(server)
+
 # Server application
 add_executable(bingo_server
         apps/server/main.cpp
 )
 
 target_link_libraries(bingo_server PRIVATE
-        bingo_network
+        bingo_server_core
 )
 
 # Client application
@@ -150,13 +139,26 @@ target_link_libraries(bingo_frame_tests PRIVATE
         bingo_protocol
 )
 
+# Typed protocol payload tests
+add_executable(bingo_payload_tests
+        tests/PayloadTests.cpp
+)
+
+target_link_libraries(bingo_payload_tests PRIVATE
+        bingo_protocol
+)
+
+add_test(NAME PayloadTests
+        COMMAND bingo_payload_tests
+)
+
 # Lobby tests
 add_executable(bingo_lobby_tests
         tests/LobbyTests.cpp
 )
 
 target_link_libraries(bingo_lobby_tests PRIVATE
-        bingo_network
+        bingo_server_core
 )
 
 # Game tests
@@ -165,7 +167,7 @@ add_executable(bingo_game_tests
 )
 
 target_link_libraries(bingo_game_tests PRIVATE
-        bingo_network
+        bingo_server_core
 )
 
 # Randomized gameplay stress tests
@@ -174,7 +176,7 @@ add_executable(bingo_randomized_game_tests
 )
 
 target_link_libraries(bingo_randomized_game_tests PRIVATE
-        bingo_network
+        bingo_server_core
 )
 
 # TCP connection tests
@@ -192,7 +194,7 @@ add_executable(bingo_server_integration_tests
 )
 
 target_link_libraries(bingo_server_integration_tests PRIVATE
-        bingo_network
+        bingo_server_core
 )
 
 # Server shutdown edge-case tests
@@ -201,7 +203,38 @@ add_executable(bingo_server_shutdown_edge_case_tests
 )
 
 target_link_libraries(bingo_server_shutdown_edge_case_tests PRIVATE
-        bingo_network
+        bingo_server_core
+)
+
+# Server reliability tests
+add_executable(bingo_server_reliability_tests
+        tests/ServerReliabilityTests.cpp
+)
+
+target_link_libraries(bingo_server_reliability_tests PRIVATE
+        bingo_server_core
+)
+
+# Server configuration tests
+add_executable(bingo_server_config_tests
+        tests/ServerConfigTests.cpp
+)
+
+target_link_libraries(bingo_server_config_tests PRIVATE
+        bingo_server_core
+)
+
+# Logging tests
+add_executable(bingo_logger_tests
+        tests/LoggerTests.cpp
+)
+
+target_include_directories(bingo_logger_tests PRIVATE
+        common/include
+)
+
+target_link_libraries(bingo_logger_tests PRIVATE
+        Threads::Threads
 )
 
 # Automated TCP multiplayer integration suites
@@ -222,7 +255,7 @@ foreach(suite IN ITEMS
     )
 
     target_link_libraries(bingo_automated_${suite_lower}_tests PRIVATE
-            bingo_network
+            bingo_server_core
     )
 endforeach()
 
@@ -232,7 +265,7 @@ add_executable(bingo_handshake_validation_tests
 )
 
 target_link_libraries(bingo_handshake_validation_tests PRIVATE
-        bingo_network
+        bingo_server_core
 )
 
 # Client request validation tests
@@ -241,7 +274,7 @@ add_executable(bingo_request_validation_tests
 )
 
 target_link_libraries(bingo_request_validation_tests PRIVATE
-        bingo_network
+        bingo_server_core
 )
 
 # Partial frame disconnect tests
@@ -250,7 +283,7 @@ add_executable(bingo_automated_partial_frame_disconnect_tests
 )
 
 target_link_libraries(bingo_automated_partial_frame_disconnect_tests PRIVATE
-        bingo_network
+        bingo_server_core
 )
 
 # Client notification tests
@@ -285,7 +318,7 @@ add_executable(bingo_room_exit_tests
 )
 
 target_link_libraries(bingo_room_exit_tests PRIVATE
-        bingo_network
+        bingo_server_core
 )
 
 add_test(NAME RoomExitTests
@@ -323,6 +356,18 @@ add_test(NAME ServerIntegrationTests
 
 add_test(NAME ServerShutdownEdgeCaseTests
         COMMAND bingo_server_shutdown_edge_case_tests
+)
+
+add_test(NAME ServerReliabilityTests
+        COMMAND bingo_server_reliability_tests
+)
+
+add_test(NAME ServerConfigTests
+        COMMAND bingo_server_config_tests
+)
+
+add_test(NAME LoggerTests
+        COMMAND bingo_logger_tests
 )
 
 add_test(NAME HandshakeValidationTests
@@ -390,6 +435,14 @@ set_tests_properties(ServerShutdownEdgeCaseTests PROPERTIES
         TIMEOUT 15
 )
 
+set_tests_properties(ServerReliabilityTests PROPERTIES
+        TIMEOUT 30
+)
+
+set_tests_properties(ServerConfigTests LoggerTests PROPERTIES
+        TIMEOUT 10
+)
+
 set_tests_properties(HandshakeValidationTests PROPERTIES
         TIMEOUT 15
 )
@@ -424,12 +477,16 @@ set_project_options(bingo_client)
 
 set_project_options(bingo_protocol_tests)
 set_project_options(bingo_frame_tests)
+set_project_options(bingo_payload_tests)
 set_project_options(bingo_lobby_tests)
 set_project_options(bingo_game_tests)
 set_project_options(bingo_randomized_game_tests)
 set_project_options(bingo_tcp_connection_tests)
 set_project_options(bingo_server_integration_tests)
 set_project_options(bingo_server_shutdown_edge_case_tests)
+set_project_options(bingo_server_reliability_tests)
+set_project_options(bingo_server_config_tests)
+set_project_options(bingo_logger_tests)
 set_project_options(bingo_handshake_validation_tests)
 set_project_options(bingo_request_validation_tests)
 
@@ -452,7 +509,7 @@ add_executable(bingo_room_notification_tests
 )
 
 target_link_libraries(bingo_room_notification_tests PRIVATE
-        bingo_network
+        bingo_server_core
 )
 
 add_test(NAME RoomNotificationTests
@@ -460,3 +517,20 @@ add_test(NAME RoomNotificationTests
 )
 
 set_tests_properties(RoomNotificationTests PROPERTIES TIMEOUT 60)
+
+# Regression tests for resumed game state and duplicate saved tokens
+add_executable(bingo_reconnect_fix_tests
+        tests/ReconnectFixTests.cpp
+)
+
+target_link_libraries(bingo_reconnect_fix_tests PRIVATE
+        bingo_server_core
+)
+
+set_project_options(bingo_reconnect_fix_tests)
+
+add_test(NAME ReconnectFixTests
+        COMMAND bingo_reconnect_fix_tests
+)
+
+set_tests_properties(ReconnectFixTests PROPERTIES TIMEOUT 30)

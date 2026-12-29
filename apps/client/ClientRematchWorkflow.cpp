@@ -1,6 +1,7 @@
 #include "ClientRematchWorkflow.h"
 #include "ClientInput.h"
 #include "ClientRequests.h"
+#include "bingo/protocol/Payloads.h"
 #include <charconv>
 #include <iostream>
 #include <mutex>
@@ -37,9 +38,8 @@ RematchWorkflowResult runRematchWorkflow(ClientSession& session) {
                     {
                         std::lock_guard<std::mutex> lock(messageQueue.mutex);
 
-                        if (messageQueue.opponentDisconnected) {
-                            messageQueue.opponentDisconnected = false;
-                            messageQueue.resetGame();
+                        if (messageQueue.isOpponentDisconnected()) {
+                            messageQueue.acknowledgeOpponentDisconnect();
                             opponentLeftDuringRematchMenu = true;
                         }
                     }
@@ -97,9 +97,8 @@ RematchWorkflowResult runRematchWorkflow(ClientSession& session) {
 
             rematchRequest.requestId = requestId++;
 
-            rematchRequest.payload = {
-                {"room_id", currentRoomId}
-            };
+            rematchRequest.payload =
+                bingo::protocol::RematchRequest{currentRoomId}.toJson();
 
             sendAsyncAndWait(connection, rematchRequest);
 
@@ -119,9 +118,8 @@ RematchWorkflowResult runRematchWorkflow(ClientSession& session) {
                 {
                     std::lock_guard<std::mutex> lock(messageQueue.mutex);
 
-                    if (messageQueue.opponentDisconnected) {
-                        messageQueue.opponentDisconnected = false;
-                        messageQueue.resetGame();
+                    if (messageQueue.isOpponentDisconnected()) {
+                        messageQueue.acknowledgeOpponentDisconnect();
                         opponentLeftDuringRematch = true;
                     }
                 }
@@ -134,9 +132,13 @@ RematchWorkflowResult runRematchWorkflow(ClientSession& session) {
                     return RematchWorkflowResult::ReturnToRoom;
                 }
 
+                const auto error =
+                    bingo::protocol::ErrorResponse::fromJson(
+                        rematchResponse.payload
+                    );
                 std::cout << "\nRematch failed: "
-                          << rematchResponse.payload.at("message")
-                                 .get<std::string>()
+                          << (error ? error->message
+                                    : "Invalid error response")
                           << '\n';
 
                 running = false;
@@ -151,9 +153,14 @@ RematchWorkflowResult runRematchWorkflow(ClientSession& session) {
                 );
             }
 
-            const std::string rematchStatus =
-                rematchResponse.payload.at("status")
-                    .get<std::string>();
+            const auto rematch =
+                bingo::protocol::RematchNotification::fromJson(
+                    rematchResponse.payload
+                );
+            if (!rematch) {
+                throw std::runtime_error("Invalid REMATCH response");
+            }
+            const std::string& rematchStatus = rematch->status;
 
             if (rematchStatus == "waiting") {
                 std::cout
@@ -174,21 +181,20 @@ RematchWorkflowResult runRematchWorkflow(ClientSession& session) {
             // Wait for the server to start the next game.
             {
                 waitForClientState(messageQueue, [](const auto& state) {
-                    return state.gameStarted || state.opponentDisconnected ||
-                           state.stopped;
+                    return state.isGameStarted() || state.isOpponentDisconnected() ||
+                           state.isStopped();
                 });
                 std::unique_lock<std::mutex> lock(messageQueue.mutex);
 
-                if (messageQueue.opponentDisconnected) {
-                    messageQueue.opponentDisconnected = false;
-                    messageQueue.resetGame();
+                if (messageQueue.isOpponentDisconnected()) {
+                    messageQueue.acknowledgeOpponentDisconnect();
                     inRoom = false;
                     currentRoomId = 0;
 
                     std::cout
                         << "\nOpponent left while waiting for a rematch. Returning to the room menu.\n";
                 }
-                else if (messageQueue.stopped) {
+                else if (messageQueue.isStopped()) {
                     running = false;
                     return RematchWorkflowResult::ConnectionStopped;
                 }
@@ -198,7 +204,7 @@ RematchWorkflowResult runRematchWorkflow(ClientSession& session) {
                 bool disconnected = false;
                 {
                     std::lock_guard<std::mutex> lock(messageQueue.mutex);
-                    disconnected = !messageQueue.gameStarted &&
+                    disconnected = !messageQueue.isGameStarted() &&
                                    currentRoomId == 0;
                 }
                 if (disconnected) {

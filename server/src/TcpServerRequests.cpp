@@ -1,6 +1,7 @@
 #include "bingo/server/TcpServer.h"
 
 #include "bingo/protocol/Message.h"
+#include "bingo/protocol/Payloads.h"
 
 #include <cstdint>
 #include <stdexcept>
@@ -18,20 +19,17 @@ void TcpServer::processClientRequest(
             "Client request ID cannot be zero"
         );
     }
+    if (request.type == bingo::protocol::MessageType::CREATE_ROOM ||
+        request.type == bingo::protocol::MessageType::JOIN_ROOM ||
+        request.type == bingo::protocol::MessageType::PLAYER_READY) {
+        handleLobbyRequest(playerId, playerName, request);
+        return;
+    }
+
     bingo::protocol::Message result;
     result.requestId = request.requestId;
 
-    if (request.type == bingo::protocol::MessageType::CREATE_ROOM) {
-        handleCreateRoom(playerId, playerName, result);
-    }
-    else if (request.type == bingo::protocol::MessageType::JOIN_ROOM) {
-        handleJoinRoom(playerId, playerName, request, result);
-    }
-    else if (request.type == bingo::protocol::MessageType::PLAYER_READY) {
-        handlePlayerReady(playerId, playerName, request);
-        return;
-    }
-    else if (request.type == bingo::protocol::MessageType::REMATCH) {
+    if (request.type == bingo::protocol::MessageType::REMATCH) {
         handleRematch(playerId, playerName, request);
         return;
     }
@@ -40,18 +38,14 @@ void TcpServer::processClientRequest(
         return;
     }
     else if (request.type == bingo::protocol::MessageType::LEAVE_ROOM) {
-        if (releaseRoom(playerId, playerName, "left the room")) {
-            result.type = bingo::protocol::MessageType::ROOM_LEFT;
-            result.payload = {{"status", "success"}};
-        }
-        else {
-            result.type = bingo::protocol::MessageType::ERROR_MESSAGE;
-            result.payload = {{"message", "You are not in a room"}};
-        }
+        handleLobbyRequest(playerId, playerName, request);
+        return;
     }
     else {
         result.type = bingo::protocol::MessageType::ERROR_MESSAGE;
-        result.payload = {{"message", "Unsupported request"}};
+        result.payload = bingo::protocol::ErrorResponse{
+            "Unsupported request"
+        }.toJson();
     }
 
     if (!sendToPlayer(playerId, result)) {

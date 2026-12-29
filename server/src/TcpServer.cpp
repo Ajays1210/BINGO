@@ -1,415 +1,208 @@
 #include "bingo/server/TcpServer.h"
 
+#include "bingo/logging/Logger.h"
 #include "bingo/network/TcpConnection.h"
 
-#include <atomic>
-#include <chrono>
-#include <exception>
-#include <iostream>
-#include <memory>
 #include <mutex>
-#include <optional>
 #include <stdexcept>
-#include <thread>
 #include <utility>
-#include <unordered_set>
 #include <vector>
 
 namespace bingo::server {
+namespace {
+
+ServerConfig configForPort(std::uint16_t port) {
+    ServerConfig config;
+    config.tcpPort = port;
+    return config;
+}
+
+} // namespace
 
 TcpServer::TcpServer(
-    boost::asio::io_context& ioContext,
-    std::uint16_t port,
-    ClientThreadLauncher threadLauncher,
-    ShutdownHook shutdownAction
+    boost::asio::io_context& context,
+    std::uint16_t port
 )
-    : acceptor(
-        ioContext,
-        boost::asio::ip::tcp::endpoint(
-            boost::asio::ip::tcp::v4(),
-            port
-        )
-    ),
-      clientThreadLauncher(std::move(threadLauncher)),
-      shutdownHook(std::move(shutdownAction)) {
-    if (!this->clientThreadLauncher) {
-        this->clientThreadLauncher = [](std::function<void()> handler) {
-            return std::thread(std::move(handler));
-        };
-    }
+    : TcpServer(context, configForPort(port)) {
+}
+
+TcpServer::TcpServer(
+    boost::asio::io_context& context,
+    ServerConfig serverConfig
+)
+    : config(std::move(serverConfig)),
+      ioContext(context),
+      acceptor(
+          context,
+          boost::asio::ip::tcp::endpoint(
+              boost::asio::ip::tcp::v4(),
+              config.tcpPort
+          )
+      ),
+      maintenanceTimer(context) {
+    config.validate();
 }
 
 std::uint16_t TcpServer::getPort() const {
-    std::lock_guard<std::mutex> lock(acceptorMutex);
     return acceptor.local_endpoint().port();
 }
 
-void TcpServer::stop() {
-    std::unique_lock<std::recursive_mutex> shutdownLock(shutdownMutex);
-
-    if (shutdownState == ShutdownState::Complete ||
-        shutdownState == ShutdownState::InProgress) {
-        return;
-    }
-
-    shutdownState = ShutdownState::InProgress;
-    stopping.store(true);
-
-    try {
-        if (shutdownHook) {
-            shutdownHook();
-        }
-
-        {
-            std::lock_guard<std::mutex> lock(outputMutex);
-            std::cout << "\nShutting down BINGO Server...\n";
-        }
-
-        boost::system::error_code error;
-        {
-            std::lock_guard<std::mutex> lock(acceptorMutex);
-            if (acceptor.is_open()) {
-                acceptor.close(error);
-            }
-        }
-
-        if (error) {
-            std::lock_guard<std::mutex> lock(outputMutex);
-            std::cerr << "Error closing server acceptor: "
-                      << error.message() << '\n';
-        }
-
-        std::vector<std::shared_ptr<ClientSession>> sessions;
-        std::vector<std::shared_ptr<bingo::network::TcpConnection>>
-            connections;
-
-        {
-            std::lock_guard<std::mutex> lock(playersMutex);
-
-            sessions.reserve(clientSessions.size());
-
-            for (const auto& [playerId, session] : clientSessions) {
-                (void)playerId;
-                sessions.push_back(session);
-            }
-        }
-
-        {
-            std::lock_guard<std::mutex> lock(activeConnectionsMutex);
-
-            connections.reserve(activeConnections.size());
-
-            for (const auto& connection : activeConnections) {
-                connections.push_back(connection);
-            }
-        }
-
-        std::unordered_set<
-            std::shared_ptr<bingo::network::TcpConnection>
-        > registeredConnections;
-
-        for (const auto& session : sessions) {
-            if (!session || !session->connection) {
-                continue;
-            }
-
-            registeredConnections.insert(session->connection);
-            session->connection->shutdown();
-        }
-
-        for (const auto& connection : connections) {
-            if (registeredConnections.find(connection) ==
-                registeredConnections.end()) {
-                connection->shutdown();
-            }
-        }
-
-        {
-            std::lock_guard<std::mutex> lock(outputMutex);
-            std::cout << "Server shutdown initiated.\n";
-        }
-
-        shutdownState = ShutdownState::Complete;
-    }
-    catch (...) {
-        const auto shutdownException = std::current_exception();
-        shutdownState = forceShutdownNoThrow()
-            ? ShutdownState::Complete
-            : ShutdownState::Failed;
-        shutdownLock.unlock();
-        std::rethrow_exception(shutdownException);
-    }
-}
-
-bool TcpServer::forceShutdownNoThrow() noexcept {
-    bool completed = true;
-
-    try {
-        boost::system::error_code error;
-        {
-            std::lock_guard<std::mutex> lock(acceptorMutex);
-            if (acceptor.is_open()) {
-                acceptor.close(error);
-            }
-        }
-
-        if (error) {
-            completed = false;
-        }
-    }
-    catch (...) {
-        completed = false;
-    }
-
-    // Snapshot the registry while holding its mutex.
-    // Never call connection methods while holding activeConnectionsMutex:
-    // client cleanup may need that mutex after closing its connection.
-    std::vector<std::shared_ptr<bingo::network::TcpConnection>>
-        connections;
-
-    try {
-        {
-            std::lock_guard<std::mutex> lock(activeConnectionsMutex);
-
-            connections.reserve(activeConnections.size());
-
-            for (const auto& connection : activeConnections) {
-                connections.push_back(connection);
-            }
-        }
-    }
-    catch (...) {
-        completed = false;
-    }
-
-    // Interrupt connections only after releasing activeConnectionsMutex.
-    for (const auto& connection : connections) {
-        if (!connection) {
-            continue;
-        }
-
-        try {
-            connection->shutdown();
-        }
-        catch (...) {
-            completed = false;
-        }
-    }
-
-    return completed;
-}
-
-void TcpServer::run() {
-    std::uint16_t listeningPort = 0;
-    boost::system::error_code error;
-
-    {
-        std::lock_guard<std::mutex> lock(acceptorMutex);
-
-        if (stopping.load() || !acceptor.is_open()) {
-            return;
-        }
-
-        listeningPort = acceptor.local_endpoint().port();
-        acceptor.non_blocking(true, error);
-    }
-
-    if (error) {
-        throw std::runtime_error(
-            "Failed to enable non-blocking accept: " + error.message()
+void TcpServer::setTimeouts(
+    std::chrono::milliseconds turn,
+    std::chrono::milliseconds idle,
+    std::chrono::milliseconds waiting
+) {
+    if (turn <= std::chrono::milliseconds::zero() ||
+        idle <= std::chrono::milliseconds::zero() ||
+        waiting <= std::chrono::milliseconds::zero()) {
+        throw std::invalid_argument(
+            "Server timeouts must all be greater than zero"
         );
     }
 
-    std::cout << "BINGO Server is listening on port "
-              << listeningPort << '\n';
+    config.turnTimeout = turn;
+    config.idleTimeout = idle;
+    config.waitingTimeout = waiting;
+}
 
-    std::exception_ptr runException;
-    std::thread timerThread;
+void TcpServer::run() {
+    if (stopping.load()) {
+        return;
+    }
 
-    try {
-        timerThread = std::thread([this]() { runTimers(); });
+    bingo::logging::Logger::info(
+        "BINGO server listening on TCP port ",
+        acceptor.local_endpoint().port()
+    );
 
-        while (!stopping.load()) {
-            std::vector<ClientThread> finishedThreads;
+    acceptNext();
+    scheduleMaintenance();
+    ioContext.run();
 
-            {
-                std::lock_guard<std::mutex> lock(clientThreadsMutex);
+    bingo::logging::Logger::info("Server event loop stopped.");
+}
 
-                finishedThreads.reserve(clientThreads.size());
+void TcpServer::acceptNext() {
+    if (stopping.load() || !acceptor.is_open()) {
+        return;
+    }
 
-                auto it = clientThreads.begin();
+    acceptor.async_accept(
+        [this](const boost::system::error_code& error,
+               boost::asio::ip::tcp::socket socket) {
+            if (stopping.load()) {
+                return;
+            }
 
-                while (it != clientThreads.end()) {
-                    if (it->finished && it->finished->load()) {
-                        finishedThreads.push_back(std::move(*it));
-                        it = clientThreads.erase(it);
+            if (!error) {
+                std::shared_ptr<bingo::network::TcpConnection> connection;
+
+                try {
+                    connection =
+                        std::make_shared<bingo::network::TcpConnection>(
+                            std::move(socket)
+                        );
+                }
+                catch (const std::exception& exception) {
+                    bingo::logging::Logger::error(
+                        "Failed to configure accepted socket: ",
+                        exception.what()
+                    );
+                }
+
+                if (connection) {
+                    bool accepted = false;
+                    {
+                        std::lock_guard<std::mutex> lock(activeConnectionsMutex);
+                        if (activeConnections.size() < config.maxConnections &&
+                            !stopping.load()) {
+                            activeConnections.insert(connection);
+                            accepted = true;
+                        }
+                    }
+
+                    if (accepted) {
+                        bingo::logging::Logger::info(
+                            "New client connection accepted."
+                        );
+                        handleClient(std::move(connection));
                     }
                     else {
-                        ++it;
+                        bingo::logging::Logger::warning(
+                            "Connection rejected: server capacity reached."
+                        );
+                        connection->asyncClose();
                     }
                 }
             }
-
-            for (auto& clientThread : finishedThreads) {
-                if (clientThread.thread.joinable()) {
-                    clientThread.thread.join();
-                }
-            }
-
-            std::optional<bingo::network::TcpConnection::TcpSocket> socket;
-            boost::system::error_code acceptError;
-
-            {
-                std::lock_guard<std::mutex> lock(acceptorMutex);
-
-                if (stopping.load()) {
-                    break;
-                }
-
-                socket.emplace(acceptor.get_executor());
-                acceptor.accept(*socket, acceptError);
-            }
-
-            if (acceptError) {
-                if (stopping.load()) {
-                    break;
-                }
-
-                if (acceptError == boost::asio::error::would_block ||
-                    acceptError == boost::asio::error::try_again) {
-                    std::this_thread::sleep_for(
-                        std::chrono::milliseconds(100)
-                    );
-                    continue;
-                }
-
-                std::lock_guard<std::mutex> lock(outputMutex);
-                std::cerr << "Accept error: "
-                          << acceptError.message() << '\n';
-                continue;
-            }
-
-            auto client = std::make_shared<bingo::network::TcpConnection>(
-                std::move(*socket)
-            );
-
-            {
-                std::lock_guard<std::mutex> lock(activeConnectionsMutex);
-
-                if (stopping.load()) {
-                    client->close();
-                    break;
-                }
-
-                if (activeConnections.size() >= MAX_CONNECTIONS) {
-                    client->close();
-                    continue;
-                }
-
-                activeConnections.insert(client);
-            }
-
-            {
-                std::lock_guard<std::mutex> lock(outputMutex);
-                std::cout << "\nNew client connection accepted.\n";
-            }
-
-            try {
-                auto finished = std::make_shared<std::atomic<bool>>(false);
-
-                std::lock_guard<std::mutex> lock(clientThreadsMutex);
-
-                clientThreads.emplace_back();
-
-                auto& clientThread = clientThreads.back();
-                clientThread.finished = finished;
-
-                clientThread.thread = clientThreadLauncher(
-                    [this, client, finished]() {
-                        struct CompletionGuard {
-                            std::shared_ptr<std::atomic<bool>> flag;
-
-                            ~CompletionGuard() {
-                                flag->store(true);
-                            }
-                        };
-
-                        CompletionGuard guard{finished};
-                        handleClient(client);
-                    }
+            else if (error != boost::asio::error::operation_aborted) {
+                bingo::logging::Logger::error(
+                    "Accept error: ", error.message()
                 );
             }
-            catch (...) {
-                {
-                    std::lock_guard<std::mutex> lock(clientThreadsMutex);
 
-                    if (!clientThreads.empty() &&
-                        !clientThreads.back().thread.joinable()) {
-                        clientThreads.pop_back();
-                    }
-                }
-
-                {
-                    std::lock_guard<std::mutex> lock(activeConnectionsMutex);
-                    activeConnections.erase(client);
-                }
-
-                client->close();
-                throw;
-            }
+            acceptNext();
         }
+    );
+}
+
+void TcpServer::scheduleMaintenance() {
+    if (stopping.load()) {
+        return;
     }
-    catch (...) {
-        runException = std::current_exception();
 
-        try {
-            stop();
-        }
-        catch (...) {
-            const bool shutdownCompleted = forceShutdownNoThrow();
+    maintenanceTimer.expires_after(config.maintenanceInterval);
+    maintenanceTimer.async_wait(
+        [this](const boost::system::error_code& error) {
+            if (error || stopping.load()) {
+                return;
+            }
 
             try {
-                std::lock_guard<std::recursive_mutex> lock(shutdownMutex);
-                shutdownState = shutdownCompleted
-                    ? ShutdownState::Complete
-                    : ShutdownState::Failed;
+                skipExpiredTurns();
+                closeIdleClients();
+                expireDisconnectedPlayers();
             }
-            catch (...) {
+            catch (const std::exception& exception) {
+                bingo::logging::Logger::error(
+                    "Server maintenance error: ", exception.what()
+                );
+            }
+
+            scheduleMaintenance();
+        }
+    );
+}
+
+void TcpServer::stop() {
+    if (stopping.exchange(true)) {
+        return;
+    }
+
+    boost::asio::post(ioContext, [this]() {
+        boost::system::error_code ignored;
+        acceptor.cancel(ignored);
+        acceptor.close(ignored);
+        maintenanceTimer.cancel();
+
+        std::vector<std::shared_ptr<bingo::network::TcpConnection>>
+            connections;
+        {
+            std::lock_guard<std::mutex> lock(activeConnectionsMutex);
+            connections.assign(
+                activeConnections.begin(),
+                activeConnections.end()
+            );
+        }
+
+        for (const auto& connection : connections) {
+            if (connection) {
+                connection->asyncClose();
             }
         }
-    }
 
-    // Every path out of the accept loop has requested shutdown.
-    if (timerThread.joinable()) {
-        timerThread.join();
-    }
-
-    {
-        std::lock_guard<std::mutex> lock(outputMutex);
-        std::cout << "Waiting for client threads to finish...\n";
-    }
-
-    std::vector<ClientThread> threadsToJoin;
-
-    {
-        std::lock_guard<std::mutex> lock(clientThreadsMutex);
-        threadsToJoin.swap(clientThreads);
-    }
-
-    for (auto& clientThread : threadsToJoin) {
-        if (clientThread.thread.joinable()) {
-            clientThread.thread.join();
-        }
-    }
-
-    if (runException) {
-        std::rethrow_exception(runException);
-    }
-
-    {
-        std::lock_guard<std::mutex> lock(outputMutex);
-        std::cout << "All client threads have finished.\n";
-    }
+        bingo::logging::Logger::info("Shutting down BINGO server.");
+    });
 }
 
 } // namespace bingo::server

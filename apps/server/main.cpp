@@ -1,38 +1,39 @@
+#include "bingo/logging/Logger.h"
 #include "bingo/network/Discovery.h"
 #include "bingo/network/Port.h"
 #include "bingo/server/TcpServer.h"
+#include "bingo/server/ServerConfig.h"
 
 #include <boost/asio.hpp>
 
 #include <csignal>
 #include <exception>
-#include <iostream>
 #include <optional>
-#include <thread>
 
 int main(int argc, char* argv[]) {
-    std::uint16_t port = 4000;
+    bingo::server::ServerConfig config;
 
     if (argc > 2 ||
-        (argc == 2 && !bingo::network::parsePort(argv[1], port))) {
-        std::cerr << "Usage: bingo_server [PORT]\n";
+        (argc == 2 && !bingo::network::parsePort(argv[1], config.tcpPort))) {
+        bingo::logging::Logger::error("Usage: bingo_server [PORT]");
         return 1;
     }
 
     try {
         boost::asio::io_context ioContext;
 
-        bingo::server::TcpServer server(ioContext, port);
+        bingo::server::TcpServer server(ioContext, config);
 
         // Lets clients on the same network find this server.
         std::optional<bingo::network::DiscoveryResponder> discovery;
 
         try {
-            discovery.emplace(ioContext, port);
+            discovery.emplace(ioContext, config.tcpPort, config.discoveryPort);
         }
         catch (const std::exception& exception) {
-            std::cerr << "Server discovery is unavailable: "
-                      << exception.what() << '\n';
+            bingo::logging::Logger::warning(
+                "Server discovery is unavailable: ", exception.what()
+            );
         }
 
         // Listen for Ctrl+C and termination signals.
@@ -43,48 +44,33 @@ int main(int argc, char* argv[]) {
         );
 
         signals.async_wait(
-            [&server](
+            [&server, &signals, &discovery](
                 const boost::system::error_code& error,
                 int signal
             ) {
                 if (!error) {
-                    std::cout << "\nReceived shutdown signal: "
-                              << signal << '\n';
+                    bingo::logging::Logger::info(
+                        "Received shutdown signal: ", signal
+                    );
 
+                    boost::system::error_code ignored;
+                    signals.cancel(ignored);
+                    if (discovery) {
+                        discovery->stop();
+                    }
                     server.stop();
                 }
             }
         );
 
-        // Run the signal handler on a separate thread.
-        std::thread signalThread([&ioContext]() {
-            ioContext.run();
-        });
-
-        try {
-            server.run();
-        }
-        catch (...) {
-            ioContext.stop();
-
-            if (signalThread.joinable()) {
-                signalThread.join();
-            }
-
-            throw;
-        }
-
-        // Stop the signal-processing thread.
-        ioContext.stop();
-
-        if (signalThread.joinable()) {
-            signalThread.join();
-        }
+        // The server, discovery responder, and signal handler share one
+        // asynchronous event loop. No auxiliary server thread is required.
+        server.run();
     }
     catch (const std::exception& exception) {
-        std::cerr << "Server error: "
-                  << exception.what()
-                  << '\n';
+        bingo::logging::Logger::error(
+            "Server error: ", exception.what()
+        );
 
         return 1;
     }

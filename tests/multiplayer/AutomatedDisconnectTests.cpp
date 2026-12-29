@@ -16,13 +16,22 @@ static std::uint64_t setupGame(TcpConnection& a, TcpConnection& b,
     return first;
 }
 int main() try {
-    // Disconnect in a room and verify notification, room release, and server recovery.
+    // Disconnect in a room and verify the room is retained during the reconnect grace period.
     RunningServer s; boost::asio::io_context io; TcpConnection a(io),b(io),c(io);
     a.connect("127.0.0.1",s.port()); b.connect("127.0.0.1",s.port()); c.connect("127.0.0.1",s.port());
     connectPlayer(a,"A",1); auto bid=connectPlayer(b,"B",2); connectPlayer(c,"C",3);
     auto room=createRoom(a,10); joinRoom(b,room,20); b.close();
-    require(receive(a,MessageType::PLAYER_DISCONNECTED,"room disconnect").payload.at("player_id")==bid,"Wrong disconnect identity");
-    createRoom(a,30); // proves player membership was released
+    const auto temporaryNotice = receive(
+        a, MessageType::PLAYER_CONNECTION_LOST, "temporary room disconnect"
+    );
+    require(temporaryNotice.payload.at("player_id") == bid,
+            "Wrong temporary disconnect identity");
+    auto duplicateRoom = request(MessageType::CREATE_ROOM,30);
+    a.sendMessage(duplicateRoom);
+    require(receiveRequest(a,MessageType::ERROR_MESSAGE,30,
+                           "room retained during reconnect grace").type ==
+                MessageType::ERROR_MESSAGE,
+            "Disconnected player's room membership was released too early");
     a.close(); c.close(); s.stop();
 
     // A gameplay disconnect and a disconnect during a pending rematch both notify the survivor.
@@ -67,7 +76,7 @@ int main() try {
                         // A waiting notice may precede the disconnect. The
                         // request itself gets exactly one nonzero-ID response.
                     }
-                } else if(message.type==MessageType::PLAYER_DISCONNECTED) {
+                } else if(message.type==MessageType::PLAYER_CONNECTION_LOST) {
                     require(message.payload.at("player_id").get<std::uint64_t>()!=pid,
                             "Wrong disconnect identity");
                     require(!disconnected,"Duplicate disconnect notification");
@@ -80,10 +89,66 @@ int main() try {
             q.close();
         }
         if(!pendingRematch) {
-            auto notice=receive(p,MessageType::PLAYER_DISCONNECTED,"game disconnect");
+            auto notice=receive(p,MessageType::PLAYER_CONNECTION_LOST,"temporary game disconnect");
             require(notice.payload.at("player_id").get<std::uint64_t>()!=pid,"Self reported disconnected");
         }
         p.close(); run.stop();
     }
+    // Both members may disconnect at nearly the same time. The old room remains
+    // reserved during the grace period and cannot be joined by a third client.
+    {
+        RunningServer simultaneous;
+        boost::asio::io_context simultaneousIo;
+        TcpConnection first(simultaneousIo);
+        TcpConnection second(simultaneousIo);
+        TcpConnection observer(simultaneousIo);
+
+        first.connect("127.0.0.1", simultaneous.port());
+        second.connect("127.0.0.1", simultaneous.port());
+        observer.connect("127.0.0.1", simultaneous.port());
+
+        connectPlayer(first, "SimultaneousA", 1);
+        connectPlayer(second, "SimultaneousB", 2);
+        connectPlayer(observer, "Observer", 3);
+
+        const auto oldRoom = createRoom(first, 10);
+        joinRoom(second, oldRoom, 20);
+
+        std::barrier disconnectGate(3);
+        std::thread closeFirst([&] {
+            disconnectGate.arrive_and_wait();
+            first.close();
+        });
+        std::thread closeSecond([&] {
+            disconnectGate.arrive_and_wait();
+            second.close();
+        });
+
+        disconnectGate.arrive_and_wait();
+        closeFirst.join();
+        closeSecond.join();
+
+        auto joinOldRoom = request(MessageType::JOIN_ROOM, 30);
+        joinOldRoom.payload = {{"room_id", oldRoom}};
+        observer.sendMessage(joinOldRoom);
+
+        const auto joinResult =
+            receiveSkippingJoin(observer, std::chrono::seconds(3));
+        require(joinResult.requestId == 30 &&
+                    (joinResult.type == MessageType::ROOM_JOINED ||
+                     joinResult.type == MessageType::ERROR_MESSAGE),
+                "Join response did not arrive before disconnect notification");
+
+        require(joinResult.type == MessageType::ERROR_MESSAGE,
+                "Observer joined a room that still has disconnected members");
+
+        const auto replacementRoom = createRoom(observer, 40);
+        require(replacementRoom != 0 && replacementRoom != oldRoom,
+                "Server did not recover after simultaneous disconnects");
+
+        observer.close();
+        simultaneous.stop();
+    }
+
     std::cout<<"Disconnect integration passed\n"; return 0;
 } catch(const std::exception& e) { std::cerr<<e.what()<<'\n'; return 1; }

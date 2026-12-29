@@ -1,6 +1,7 @@
 #include "ClientGameWorkflow.h"
 #include "ClientInput.h"
 #include "ClientRequests.h"
+#include "bingo/protocol/Payloads.h"
 #include "bingo/platform/TerminalInput.h"
 #include <charconv>
 #include <iostream>
@@ -35,11 +36,12 @@ GameWorkflowResult runGameWorkflow(ClientSession& session) {
 
                 {
                     waitForClientState(messageQueue, [](const auto& state) {
-                        return state.inputAvailable || state.gameOver || state.stopped;
+                        return state.hasInputAvailable() || state.isGameOver() ||
+                               state.isOpponentDisconnected() || state.isStopped();
                     });
                     std::unique_lock<std::mutex> lock(messageQueue.mutex);
 
-                    if (messageQueue.stopped) {
+                    if (messageQueue.isStopped()) {
                         if (!messageQueue.inputError.empty()) {
                             throw std::runtime_error(
                                 "Terminal input failed: " +
@@ -51,22 +53,23 @@ GameWorkflowResult runGameWorkflow(ClientSession& session) {
                         break;
                     }
 
-                    if (messageQueue.gameOver) {
+                    if (messageQueue.isGameOver() ||
+                        messageQueue.isOpponentDisconnected()) {
                         break;
                     }
 
                     input = std::move(messageQueue.inputValue);
                     messageQueue.inputValue.clear();
-                    messageQueue.inputAvailable = false;
+                    messageQueue.clearInput();
 
                     if (messageQueue.currentPlayerId != playerId ||
-                        messageQueue.movePending) {
+                        messageQueue.isMovePending()) {
                         messageQueue.condition.notify_all();
                         continue;
                     }
 
                     // Reserve this turn while the move is being processed.
-                    messageQueue.movePending = true;
+                    messageQueue.markMovePending();
                     previousStateVersion = messageQueue.stateVersion;
                 }
 
@@ -94,7 +97,7 @@ GameWorkflowResult runGameWorkflow(ClientSession& session) {
                             messageQueue.mutex
                         );
 
-                        messageQueue.movePending = false;
+                        messageQueue.clearMovePending();
                     }
 
                     messageQueue.condition.notify_all();
@@ -115,9 +118,8 @@ GameWorkflowResult runGameWorkflow(ClientSession& session) {
                     bingo::protocol::MessageType::MAKE_MOVE;
 
                 moveRequest.requestId = requestId++;
-                moveRequest.payload = {
-                    {"number", number}
-                };
+                moveRequest.payload =
+                    bingo::protocol::MakeMoveRequest{number}.toJson();
 
                 sendAsyncAndWait(connection, moveRequest);
 
@@ -143,7 +145,7 @@ GameWorkflowResult runGameWorkflow(ClientSession& session) {
                             messageQueue.mutex
                         );
 
-                        messageQueue.movePending = false;
+                        messageQueue.clearMovePending();
                     }
 
                     messageQueue.condition.notify_all();
@@ -152,10 +154,14 @@ GameWorkflowResult runGameWorkflow(ClientSession& session) {
                         bingo::platform::TerminalInput::outputMutex()
                     );
 
+                    const auto error =
+                        bingo::protocol::ErrorResponse::fromJson(
+                            moveResponse.payload
+                        );
                     std::cout << "\nMove rejected!\n";
                     std::cout << "Reason: "
-                              << moveResponse.payload.at("message")
-                                     .get<std::string>()
+                              << (error ? error->message
+                                        : "Invalid error response")
                               << '\n';
 
                     continue;
@@ -168,6 +174,14 @@ GameWorkflowResult runGameWorkflow(ClientSession& session) {
                     );
                 }
 
+                const auto moveResult =
+                    bingo::protocol::MoveResultResponse::fromJson(
+                        moveResponse.payload
+                    );
+                if (!moveResult) {
+                    throw std::runtime_error("Invalid MOVE_RESULT response");
+                }
+
                 {
                     std::lock_guard<std::mutex> outputLock(
                         bingo::platform::TerminalInput::outputMutex()
@@ -175,8 +189,7 @@ GameWorkflowResult runGameWorkflow(ClientSession& session) {
 
                     std::cout << "\nMove accepted!\n";
                     std::cout << "Number called: "
-                              << moveResponse.payload.at("called_number")
-                                     .get<int>()
+                              << moveResult->calledNumber
                               << '\n';
                 }
 
@@ -184,17 +197,19 @@ GameWorkflowResult runGameWorkflow(ClientSession& session) {
                 {
                     waitForClientState(messageQueue, [&](const auto& state) {
                         return state.stateVersion > previousStateVersion ||
-                               state.gameOver || state.stopped;
+                               state.isGameOver() ||
+                               state.isOpponentDisconnected() || state.isStopped();
                     });
                     std::unique_lock<std::mutex> lock(messageQueue.mutex);
 
-                    messageQueue.movePending = false;
+                    messageQueue.clearMovePending();
 
-                    if (messageQueue.stopped) {
+                    if (messageQueue.isStopped()) {
                         running = false;
                     }
 
-                    if (messageQueue.gameOver) {
+                    if (messageQueue.isGameOver() ||
+                        messageQueue.isOpponentDisconnected()) {
                         break;
                     }
                 }
@@ -215,9 +230,8 @@ GameWorkflowResult runGameWorkflow(ClientSession& session) {
             {
                 std::lock_guard<std::mutex> lock(messageQueue.mutex);
 
-                if (messageQueue.opponentDisconnected) {
-                    messageQueue.opponentDisconnected = false;
-                    messageQueue.resetGame();
+                if (messageQueue.isOpponentDisconnected()) {
+                    messageQueue.acknowledgeOpponentDisconnect();
 
                     opponentLeftDuringGame = true;
                 }
@@ -238,14 +252,13 @@ GameWorkflowResult runGameWorkflow(ClientSession& session) {
             // Wait until the GAME_OVER notification is processed.
             {
                 waitForClientState(messageQueue, [](const auto& state) {
-                    return state.gameOverMessageReceived ||
-                           state.opponentDisconnected || state.stopped;
+                    return state.isGameOverMessageReceived() ||
+                           state.isOpponentDisconnected() || state.isStopped();
                 });
                 std::unique_lock<std::mutex> lock(messageQueue.mutex);
 
-                if (messageQueue.opponentDisconnected) {
-                    messageQueue.opponentDisconnected = false;
-                    messageQueue.resetGame();
+                if (messageQueue.isOpponentDisconnected()) {
+                    messageQueue.acknowledgeOpponentDisconnect();
 
                     inRoom = false;
                     currentRoomId = 0;
@@ -253,7 +266,7 @@ GameWorkflowResult runGameWorkflow(ClientSession& session) {
                     std::cout
                         << "\nOpponent left after the game. Returning to the room menu.\n";
                 }
-                else if (messageQueue.stopped) {
+                else if (messageQueue.isStopped()) {
                     running = false;
                 }
             }

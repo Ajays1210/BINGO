@@ -1,5 +1,5 @@
 #include "TestReceive.h"
-#include "bingo/network/TcpConnection.h"
+
 #include "bingo/protocol/Message.h"
 #include "bingo/server/TcpServer.h"
 
@@ -20,7 +20,7 @@
 
 namespace {
 
-using bingo::network::TcpConnection;
+using TcpConnection = ::TestTcpConnection;
 using bingo::protocol::Message;
 using bingo::protocol::MessageType;
 
@@ -59,7 +59,8 @@ Message receiveExpected(
 std::uint64_t connectPlayer(
     TcpConnection& connection,
     const std::string& playerName,
-    std::uint64_t requestId
+    std::uint64_t requestId,
+    std::string* resumeToken = nullptr
 ) {
     Message request = makeRequest(MessageType::CONNECT, requestId);
     request.payload = {
@@ -88,6 +89,13 @@ std::uint64_t connectPlayer(
         response.payload.value("status", std::string{}) == "success",
         "CONNECT handshake was not successful"
     );
+
+    if (resumeToken != nullptr) {
+        require(response.payload.contains("resume_token"),
+                "CONNECTED response is missing resume_token");
+        *resumeToken = response.payload.at("resume_token").get<std::string>();
+        require(!resumeToken->empty(), "Server issued an empty resume token");
+    }
 
     return response.payload.at("player_id").get<std::uint64_t>();
 }
@@ -286,8 +294,11 @@ void runIntegrationTest() {
         playerOne.connect("127.0.0.1", port);
         playerTwo.connect("127.0.0.1", port);
 
+        std::string playerOneResumeToken;
         const std::uint64_t playerOneId =
-            connectPlayer(playerOne, "IntegrationPlayer1", 1);
+            connectPlayer(
+                playerOne, "IntegrationPlayer1", 1, &playerOneResumeToken
+            );
 
         const std::uint64_t playerTwoId =
             connectPlayer(playerTwo, "IntegrationPlayer2", 2);
@@ -455,23 +466,109 @@ void runIntegrationTest() {
             "Game state contains the wrong called number"
         );
 
-        // 7. Disconnect player one and verify notification to player two.
+        // 7. Disconnect player one, verify the temporary notice, then resume.
         playerOne.close();
 
-        const Message disconnect = receiveExpected(
-            playerTwo,
-            MessageType::PLAYER_DISCONNECTED,
-            "Opponent disconnect notification"
+        const Message temporaryDisconnect = playerTwo.receiveMessage(
+            std::chrono::seconds(3)
         );
-
         require(
-            disconnect.payload.at("player_id").get<std::uint64_t>() ==
-                playerOneId,
-            "Disconnect notification identifies the wrong player"
+            temporaryDisconnect.type == MessageType::PLAYER_CONNECTION_LOST,
+            "Opponent was not notified of the temporary disconnect"
         );
 
-        // Keep player two connected and connect another idle client. Both
-        // server handlers will be blocked waiting for their next request.
+        Message pausedMove = makeRequest(MessageType::MAKE_MOVE, 55);
+        pausedMove.payload = {{"number", 2}};
+        playerTwo.sendMessage(pausedMove);
+        const Message pausedResult = receiveExpected(
+            playerTwo, MessageType::ERROR_MESSAGE, "Paused game move"
+        );
+        require(
+            pausedResult.payload.value("message", std::string{}).find("paused") !=
+                std::string::npos,
+            "Server did not pause gameplay while the opponent was disconnected"
+        );
+
+        TcpConnection resumedPlayerOne(clientIo);
+        resumedPlayerOne.connect("127.0.0.1", port);
+        Message resumeRequest = makeRequest(MessageType::CONNECT, 60);
+        resumeRequest.payload = {
+            {"player_name", "IntegrationPlayer1"},
+            {"resume_token", playerOneResumeToken}
+        };
+        resumedPlayerOne.sendMessage(resumeRequest);
+
+        const Message resumedResponse = receiveExpected(
+            resumedPlayerOne, MessageType::CONNECTED, "Session resume"
+        );
+        require(
+            resumedResponse.payload.at("player_id").get<std::uint64_t>() ==
+                playerOneId,
+            "Resumed session did not preserve the original player ID"
+        );
+        require(
+            resumedResponse.payload.value("resumed", false),
+            "Server did not mark the CONNECTED response as resumed"
+        );
+        require(
+            resumedResponse.payload.at("resume_token").get<std::string>() !=
+                playerOneResumeToken,
+            "Resume token was not rotated after use"
+        );
+
+        TcpConnection replayedTokenClient(clientIo);
+        replayedTokenClient.connect("127.0.0.1", port);
+        Message replayRequest = makeRequest(MessageType::CONNECT, 61);
+        replayRequest.payload = {
+            {"player_name", "IntegrationPlayer1"},
+            {"resume_token", playerOneResumeToken}
+        };
+        replayedTokenClient.sendMessage(replayRequest);
+        const Message replayResponse = receiveExpected(
+            replayedTokenClient, MessageType::CONNECTED, "Resume token replay"
+        );
+        require(
+            replayResponse.payload.at("player_id").get<std::uint64_t>() !=
+                playerOneId &&
+            !replayResponse.payload.value("resumed", false),
+            "A previously consumed resume token restored the old session"
+        );
+        replayedTokenClient.close();
+
+        const Message restoredStart = receiveGameStart(resumedPlayerOne);
+        verifyGameStart(restoredStart, playerOneId);
+        require(
+            restoredStart.payload.at("board") == playerOneState.payload.at("board"),
+            "Reconnect did not restore the original player board"
+        );
+        require(
+            restoredStart.payload.at("current_player_id") ==
+                playerOneState.payload.at("next_player_id"),
+            "Reconnect did not restore the current turn"
+        );
+        require(
+            restoredStart.payload.at("room_id").get<std::uint64_t>() == roomId,
+            "Reconnect did not restore the original room ID"
+        );
+        const Message restoredState = receiveExpected(
+            resumedPlayerOne, MessageType::GAME_STATE,
+            "Restored game state"
+        );
+        require(
+            restoredState.payload.at("number_history") ==
+                playerOneState.payload.at("number_history"),
+            "Reconnect did not restore the complete number history"
+        );
+
+        const Message reconnectNotice = playerTwo.receiveMessage(
+            std::chrono::seconds(3)
+        );
+        require(
+            reconnectNotice.type == MessageType::PLAYER_RECONNECTED,
+            "Opponent was not notified when the player reconnected"
+        );
+
+        // Keep both players connected and connect another idle client.
         TcpConnection playerThree(clientIo);
         playerThree.connect("127.0.0.1", port);
         const std::uint64_t playerThreeId =
@@ -482,7 +579,7 @@ void runIntegrationTest() {
             "Server assigned a duplicate player ID"
         );
 
-        // 8. Stop while accept is active and two handlers are blocked in
+        // 8. Stop while accept is active and three handlers are blocked in
         // receiveMessage. Repeated stop is supported and must be harmless.
         server.stop();
         server.stop();
@@ -531,8 +628,10 @@ void runIntegrationTest() {
             << "  - Room creation and joining\n"
             << "  - Player readiness and game start\n"
             << "  - Move acceptance and state broadcasting\n"
-            << "  - Opponent disconnect notification\n"
-            << "  - Shutdown with two blocked client handlers\n"
+            << "  - Resume token issuance and single-use rotation\n"
+            << "  - Player identity and game-state restoration after reconnect\n"
+            << "  - Temporary disconnect and reconnect notifications\n"
+            << "  - Shutdown with three blocked client handlers\n"
             << "  - Idempotent stop and prompt handler completion\n";
 
     }
@@ -547,318 +646,6 @@ void runIntegrationTest() {
     }
 }
 
-void runThreadLaunchFailureTest() {
-    boost::asio::io_context serverIo;
-    std::atomic<std::size_t> launchCount{0};
-    constexpr const char* injectedError =
-        "injected client thread launch failure";
-
-    bingo::server::TcpServer server(
-        serverIo,
-        0,
-        [&launchCount, injectedError](std::function<void()> handler) {
-            if (launchCount.fetch_add(1) == 1) {
-                throw std::runtime_error(injectedError);
-            }
-
-            return std::thread(std::move(handler));
-        }
-    );
-
-    const std::uint16_t port = server.getPort();
-    std::exception_ptr serverException;
-    std::promise<void> serverFinishedPromise;
-    auto serverFinished = serverFinishedPromise.get_future();
-
-    std::thread serverThread([
-        &server,
-        &serverException,
-        &serverFinishedPromise
-    ]() {
-        try {
-            server.run();
-        }
-        catch (...) {
-            serverException = std::current_exception();
-        }
-        serverFinishedPromise.set_value();
-    });
-
-    try {
-        boost::asio::io_context clientIo;
-        TcpConnection firstClient(clientIo);
-        TcpConnection failingClient(clientIo);
-
-        firstClient.connect("127.0.0.1", port);
-        static_cast<void>(connectPlayer(firstClient, "ThreadLaunchFirst", 1));
-
-        // The first CONNECTED response proves that the first handler is
-        // active and subsequently waiting for another client request.
-        failingClient.connect("127.0.0.1", port);
-
-        require(
-            serverFinished.wait_for(std::chrono::seconds(5)) ==
-                std::future_status::ready,
-            "Server did not finish after the injected thread launch failure"
-        );
-
-        if (serverThread.joinable()) {
-            serverThread.join();
-        }
-
-        require(launchCount.load() == 2,
-                "The injected thread launcher was not called twice");
-        require(serverException != nullptr,
-                "Server did not propagate the injected launch exception");
-
-        bool originalExceptionPreserved = false;
-        try {
-            std::rethrow_exception(serverException);
-        }
-        catch (const std::runtime_error& exception) {
-            originalExceptionPreserved =
-                exception.what() == std::string(injectedError);
-        }
-        require(
-            originalExceptionPreserved,
-            "Server did not preserve the original launch exception"
-        );
-
-        bool firstClientInterrupted = false;
-        try {
-            static_cast<void>(receiveSkippingJoin(firstClient));
-        }
-        catch (const std::exception&) {
-            firstClientInterrupted = true;
-        }
-        require(
-            firstClientInterrupted,
-            "Existing client handler was not interrupted during cleanup"
-        );
-
-        firstClient.close();
-        failingClient.close();
-    }
-    catch (...) {
-        server.stop();
-
-        if (serverThread.joinable()) {
-            serverThread.join();
-        }
-
-        throw;
-    }
-
-    // Leaving this scope destroys TcpServer after run() has joined every
-    // handler. A joinable-thread destructor would terminate the test process.
-}
-
-void runConcurrentStopFailureTest() {
-    boost::asio::io_context serverIo;
-    std::atomic<std::size_t> launchCount{0};
-    std::atomic<bool> shutdownReleased{false};
-
-    std::promise<void> launchFailurePromise;
-    auto launchFailure = launchFailurePromise.get_future();
-    std::promise<void> shutdownStartedPromise;
-    auto shutdownStarted = shutdownStartedPromise.get_future();
-    std::promise<void> releaseShutdownPromise;
-    auto releaseShutdown = releaseShutdownPromise.get_future().share();
-
-    constexpr const char* launchError = "injected launch failure during stop";
-    constexpr const char* shutdownError = "injected shutdown failure";
-
-    std::exception_ptr ownerStopException;
-    std::promise<void> ownerStopFinishedPromise;
-    auto ownerStopFinished = ownerStopFinishedPromise.get_future();
-    std::thread ownerStopThread;
-    bingo::server::TcpServer* serverPointer = nullptr;
-
-    bingo::server::TcpServer server(
-        serverIo,
-        0,
-        [&launchCount,
-         &launchFailurePromise,
-         &shutdownStarted,
-         &ownerStopThread,
-         &ownerStopException,
-         &ownerStopFinishedPromise,
-         &serverPointer,
-         launchError](
-            std::function<void()> handler
-        ) {
-            if (launchCount.fetch_add(1) == 1) {
-                ownerStopThread = std::thread([
-                    &ownerStopException,
-                    &ownerStopFinishedPromise,
-                    &serverPointer
-                ]() {
-                    try {
-                        serverPointer->stop();
-                    }
-                    catch (...) {
-                        ownerStopException = std::current_exception();
-                    }
-                    ownerStopFinishedPromise.set_value();
-                });
-
-                shutdownStarted.wait();
-                launchFailurePromise.set_value();
-                throw std::runtime_error(launchError);
-            }
-
-            return std::thread(std::move(handler));
-        },
-        [&shutdownStartedPromise, releaseShutdown, shutdownError]() {
-            shutdownStartedPromise.set_value();
-            releaseShutdown.wait();
-            throw std::runtime_error(shutdownError);
-        }
-    );
-    serverPointer = &server;
-
-    std::exception_ptr serverException;
-    std::promise<void> serverFinishedPromise;
-    auto serverFinished = serverFinishedPromise.get_future();
-    std::thread serverThread([
-        &server,
-        &serverException,
-        &serverFinishedPromise
-    ]() {
-        try {
-            server.run();
-        }
-        catch (...) {
-            serverException = std::current_exception();
-        }
-        serverFinishedPromise.set_value();
-    });
-
-    std::exception_ptr waitingStopException;
-    std::promise<void> waitingStopFinishedPromise;
-    auto waitingStopFinished = waitingStopFinishedPromise.get_future();
-    std::thread waitingStopThread;
-
-    auto releaseShutdownHook = [&]() {
-        if (!shutdownReleased.exchange(true)) {
-            releaseShutdownPromise.set_value();
-        }
-    };
-
-    try {
-        boost::asio::io_context clientIo;
-        TcpConnection firstClient(clientIo);
-        TcpConnection launchFailureClient(clientIo);
-        firstClient.connect("127.0.0.1", server.getPort());
-        static_cast<void>(connectPlayer(firstClient, "ConcurrentStopFirst", 1));
-
-        launchFailureClient.connect("127.0.0.1", server.getPort());
-        require(
-            launchFailure.wait_for(std::chrono::seconds(5)) ==
-                std::future_status::ready,
-            "The client handler launch failure was not injected"
-        );
-
-        waitingStopThread = std::thread([&]() {
-            try {
-                server.stop();
-            }
-            catch (...) {
-                waitingStopException = std::current_exception();
-            }
-            waitingStopFinishedPromise.set_value();
-        });
-
-        require(
-            waitingStopFinished.wait_for(std::chrono::milliseconds(50)) ==
-                std::future_status::timeout,
-            "A concurrent stop caller returned before shutdown completed"
-        );
-
-        releaseShutdownHook();
-
-        require(
-            ownerStopFinished.wait_for(std::chrono::seconds(5)) ==
-                std::future_status::ready,
-            "The shutdown owner did not finish after fallback cleanup"
-        );
-        require(
-            waitingStopFinished.wait_for(std::chrono::seconds(5)) ==
-                std::future_status::ready,
-            "The concurrent stop caller did not finish after shutdown"
-        );
-        require(
-            serverFinished.wait_for(std::chrono::seconds(5)) ==
-                std::future_status::ready,
-            "run() did not finish after concurrent shutdown cleanup"
-        );
-
-        ownerStopThread.join();
-        waitingStopThread.join();
-        serverThread.join();
-
-        require(
-            waitingStopException == nullptr,
-            "The waiting stop caller failed after shutdown completed"
-        );
-
-        bool originalLaunchExceptionPreserved = false;
-        try {
-            std::rethrow_exception(serverException);
-        }
-        catch (const std::runtime_error& exception) {
-            originalLaunchExceptionPreserved =
-                exception.what() == std::string(launchError);
-        }
-        require(
-            originalLaunchExceptionPreserved,
-            "run() did not preserve its original launch exception"
-        );
-
-        bool shutdownFailureReported = false;
-        try {
-            std::rethrow_exception(ownerStopException);
-        }
-        catch (const std::runtime_error& exception) {
-            shutdownFailureReported =
-                exception.what() == std::string(shutdownError);
-        }
-        require(
-            shutdownFailureReported,
-            "The shutdown owner did not receive its injected exception"
-        );
-
-        bool firstClientInterrupted = false;
-        try {
-            static_cast<void>(receiveSkippingJoin(firstClient));
-        }
-        catch (const std::exception&) {
-            firstClientInterrupted = true;
-        }
-        require(
-            firstClientInterrupted,
-            "Fallback cleanup did not interrupt the active client"
-        );
-
-        server.stop();
-        firstClient.close();
-        launchFailureClient.close();
-    }
-    catch (...) {
-        releaseShutdownHook();
-        server.stop();
-        if (ownerStopThread.joinable()) {
-            ownerStopThread.join();
-        }
-        if (waitingStopThread.joinable()) {
-            waitingStopThread.join();
-        }
-        if (serverThread.joinable()) {
-            serverThread.join();
-        }
-        throw;
-    }
-}
 
 } // namespace
 
@@ -866,8 +653,6 @@ int main() {
     try {
         runHandshakeTimeoutTest();
         runIntegrationTest();
-        runThreadLaunchFailureTest();
-        runConcurrentStopFailureTest();
         return 0;
     }
     catch (const std::exception& exception) {

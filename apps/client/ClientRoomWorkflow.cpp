@@ -1,4 +1,5 @@
 #include "ClientRoomWorkflow.h"
+#include "bingo/protocol/Payloads.h"
 #include "ClientInput.h"
 #include "ClientRequests.h"
 #include <charconv>
@@ -19,15 +20,24 @@ RoomWorkflowResult runRoomWorkflow(ClientSession& session) {
             {
                 std::lock_guard<std::mutex> lock(messageQueue.mutex);
 
-                if (messageQueue.opponentDisconnected) {
-                    messageQueue.opponentDisconnected = false;
-                    messageQueue.resetGame();
+                if (messageQueue.isOpponentDisconnected()) {
+                    messageQueue.acknowledgeOpponentDisconnect();
 
                     opponentLeft = true;
                 }
 
-                if (messageQueue.gameStarted ||
-                    messageQueue.stopped) {
+                if (messageQueue.resumedRoom) {
+                    inRoom = true;
+                    currentRoomId = messageQueue.currentRoomId;
+                    messageQueue.resumedRoom = false;
+                }
+
+                if (messageQueue.isGameStarted()) {
+                    inRoom = true;
+                    currentRoomId = messageQueue.currentRoomId;
+                    break;
+                }
+                if (messageQueue.isStopped()) {
                     break;
                 }
             }
@@ -57,17 +67,27 @@ RoomWorkflowResult runRoomWorkflow(ClientSession& session) {
 
             auto choiceInput = readMenuInput(
                 messageQueue,
-                "\nEnter your choice: "
+                "\nEnter your choice: ",
+                true
             );
+
+            // A restored room or game can arrive while the menu is waiting.
+            const auto restored = [&] {
+                std::lock_guard<std::mutex> lock(messageQueue.mutex);
+                return !messageQueue.isStopped() &&
+                       (messageQueue.resumedRoom || messageQueue.isGameStarted());
+            };
+            if (restored()) {
+                continue;
+            }
 
             if (!choiceInput.has_value()) {
 
                 {
                     std::lock_guard<std::mutex> lock(messageQueue.mutex);
 
-                    if (messageQueue.opponentDisconnected) {
-                        messageQueue.opponentDisconnected = false;
-                        messageQueue.resetGame();
+                    if (messageQueue.isOpponentDisconnected()) {
+                        messageQueue.acknowledgeOpponentDisconnect();
 
                         opponentLeft = true;
                     }
@@ -111,9 +131,8 @@ RoomWorkflowResult runRoomWorkflow(ClientSession& session) {
             {
                 std::lock_guard<std::mutex> lock(messageQueue.mutex);
 
-                if (messageQueue.opponentDisconnected) {
-                    messageQueue.opponentDisconnected = false;
-                    messageQueue.resetGame();
+                if (messageQueue.isOpponentDisconnected()) {
+                    messageQueue.acknowledgeOpponentDisconnect();
 
                     disconnectedAfterInput = true;
                 }
@@ -147,8 +166,13 @@ RoomWorkflowResult runRoomWorkflow(ClientSession& session) {
             else if (!inRoom && choice == 2) {
                 auto roomIdInput = readMenuInput(
     messageQueue,
-    "Enter room ID: "
+    "Enter room ID: ",
+    true
 );
+
+                if (restored()) {
+                    continue;
+                }
 
                 if (!roomIdInput.has_value()) {
                     running = false;
@@ -178,9 +202,8 @@ RoomWorkflowResult runRoomWorkflow(ClientSession& session) {
                 request.type =
                     bingo::protocol::MessageType::JOIN_ROOM;
 
-                request.payload = {
-                    {"room_id", roomId}
-                };
+                request.payload =
+                    bingo::protocol::JoinRoomRequest{roomId}.toJson();
             }
             else if (inRoom && choice == 1) {
                 request.type =
@@ -208,10 +231,15 @@ RoomWorkflowResult runRoomWorkflow(ClientSession& session) {
             if (response.type ==
                 bingo::protocol::MessageType::ERROR_MESSAGE) {
 
+                const auto error =
+                    bingo::protocol::ErrorResponse::fromJson(
+                        response.payload
+                    );
+
                 std::cout << "\nRequest failed!\n";
                 std::cout << "Reason: "
-                          << response.payload.at("message")
-                                 .get<std::string>()
+                          << (error ? error->message
+                                    : "Invalid error response")
                           << '\n';
 
                 continue;
@@ -222,6 +250,10 @@ RoomWorkflowResult runRoomWorkflow(ClientSession& session) {
 
                 inRoom = false;
                 currentRoomId = 0;
+                {
+                    std::lock_guard<std::mutex> lock(messageQueue.mutex);
+                    messageQueue.setPhase(ClientPhase::Connected);
+                }
                 std::cout << "\nYou left the room.\n";
                 continue;
             }
@@ -230,10 +262,10 @@ RoomWorkflowResult runRoomWorkflow(ClientSession& session) {
                 bingo::protocol::MessageType::ROOM_CREATED) {
 
                 inRoom = true;
-
-                currentRoomId =
-                    response.payload.at("room_id")
-                        .get<std::uint64_t>();
+                {
+                    std::lock_guard<std::mutex> lock(messageQueue.mutex);
+                    messageQueue.setPhase(ClientPhase::InRoom);
+                }
 
                 std::cout << "\nRoom created successfully!\n";
             }
@@ -241,10 +273,10 @@ RoomWorkflowResult runRoomWorkflow(ClientSession& session) {
                      bingo::protocol::MessageType::ROOM_JOINED) {
 
                 inRoom = true;
-
-                currentRoomId =
-                    response.payload.at("room_id")
-                        .get<std::uint64_t>();
+                {
+                    std::lock_guard<std::mutex> lock(messageQueue.mutex);
+                    messageQueue.setPhase(ClientPhase::InRoom);
+                }
 
                 std::cout << "\nJoined room successfully!\n";
             }
@@ -255,23 +287,21 @@ RoomWorkflowResult runRoomWorkflow(ClientSession& session) {
                 std::cout << "Waiting for the other player...\n";
 
                 waitForClientState(messageQueue, [](const auto& state) {
-                    return state.gameStarted || state.opponentDisconnected ||
-                           state.stopped;
+                    return state.isGameStarted() || state.isOpponentDisconnected() ||
+                           state.isStopped();
                 });
 
                 std::unique_lock<std::mutex> lock(messageQueue.mutex);
 
-                if (messageQueue.opponentDisconnected) {
-                    messageQueue.opponentDisconnected = false;
-
-                    messageQueue.resetGame();
+                if (messageQueue.isOpponentDisconnected()) {
+                    messageQueue.acknowledgeOpponentDisconnect();
 
                     inRoom = false;
                     currentRoomId = 0;
 
                     std::cout << "\nOpponent left the room. You can create or join another room.\n";
                 }
-                else if (messageQueue.stopped) {
+                else if (messageQueue.isStopped()) {
                     running = false;
                 }
 
@@ -283,22 +313,30 @@ RoomWorkflowResult runRoomWorkflow(ClientSession& session) {
                 );
             }
 
-            std::cout << "Room ID: " << currentRoomId << '\n';
+            const auto roomSummary =
+                bingo::protocol::RoomSummaryResponse::fromJson(
+                    response.payload
+                );
 
+            if (!roomSummary) {
+                throw std::runtime_error(
+                    "Invalid room summary response from server"
+                );
+            }
+
+            currentRoomId = roomSummary->roomId;
+
+            std::cout << "Room ID: " << currentRoomId << '\n';
             std::cout << "Player count: "
-                      << response.payload.at("player_count")
-                             .get<std::size_t>()
-                      << " / "
-                      << response.payload.at("max_players")
-                             .get<std::size_t>()
-                      << '\n';
+                      << roomSummary->playerCount << " / "
+                      << roomSummary->maxPlayers << '\n';
         }
 
 
         {
             std::lock_guard<std::mutex> lock(messageQueue.mutex);
-            if (messageQueue.stopped) return RoomWorkflowResult::ConnectionStopped;
-            if (messageQueue.gameStarted) return RoomWorkflowResult::StartGame;
+            if (messageQueue.isStopped()) return RoomWorkflowResult::ConnectionStopped;
+            if (messageQueue.isGameStarted()) return RoomWorkflowResult::StartGame;
         }
         return RoomWorkflowResult::Exit;
 }

@@ -1,6 +1,6 @@
 #include "TestReceive.h"
 #include "bingo/network/Discovery.h"
-#include "bingo/network/TcpConnection.h"
+#include "TestTcpConnection.h"
 #include "bingo/protocol/Message.h"
 #include "bingo/server/TcpServer.h"
 
@@ -8,12 +8,15 @@
 
 #include <chrono>
 #include <exception>
+#include <functional>
+#include <future>
+#include <memory>
 #include <iostream>
 #include <stdexcept>
 #include <string>
 #include <thread>
 
-using bingo::network::TcpConnection;
+using TcpConnection = ::TestTcpConnection;
 using bingo::protocol::Message;
 using bingo::protocol::MessageType;
 
@@ -69,15 +72,20 @@ void testLeaveRoom(boost::asio::io_context& io, std::uint16_t port) {
             "opponent must be able to create again");
 }
 
-void testTimers(boost::asio::io_context& io) {
-    bingo::server::TcpServer server(io, 0);
+void testTimers() {
+    // Each TcpServer owns its event-loop lifetime in this integration test.
+    // Sharing the main test server's io_context would make this server's
+    // run() wait for the main server's outstanding accept/timer operations
+    // even after this server has been stopped.
+    boost::asio::io_context serverIo;
+    bingo::server::TcpServer server(serverIo, 0);
     server.setTimeouts(std::chrono::milliseconds(300),
                        std::chrono::milliseconds(1500));
     std::thread serverThread([&server] { server.run(); });
 
     try {
-        TcpConnection first(io);
-        TcpConnection second(io);
+        TcpConnection first(serverIo);
+        TcpConnection second(serverIo);
         first.connect("127.0.0.1", server.getPort());
         second.connect("127.0.0.1", server.getPort());
         request(first, MessageType::CONNECT, {{"player_name", "first"}});
@@ -122,14 +130,17 @@ void testTimers(boost::asio::io_context& io) {
     serverThread.join();
 }
 
-    void testWaitingHostStays(boost::asio::io_context& io) {
-    bingo::server::TcpServer server(io, 0);
+    void testWaitingHostStays() {
+    // Keep this server's run() isolated so stop() can drain its own handlers
+    // and the test thread can join without waiting for another server.
+    boost::asio::io_context serverIo;
+    bingo::server::TcpServer server(serverIo, 0);
     server.setTimeouts(std::chrono::seconds(60),
                        std::chrono::milliseconds(500));
     std::thread serverThread([&server] { server.run(); });
 
     try {
-        TcpConnection host(io);
+        TcpConnection host(serverIo);
         host.connect("127.0.0.1", server.getPort());
         request(host, MessageType::CONNECT, {{"player_name", "host"}});
         request(host, MessageType::CREATE_ROOM);
@@ -164,28 +175,101 @@ void testDiscovery() {
             "discovery must return the server's address and port");
 }
 
-#ifndef _WIN32
-void testSendTimeout(boost::asio::io_context& io) {
+void testSendTimeout(boost::asio::io_context&) {
     using boost::asio::ip::tcp;
-    tcp::acceptor acceptor(io, tcp::endpoint(tcp::v4(), 0));
-    TcpConnection sender(io);
-    sender.connect("127.0.0.1", acceptor.local_endpoint().port());
-    const tcp::socket silentPeer = acceptor.accept();
 
-    Message message;
-    message.payload = {{"data", std::string(8000, 'x')}};
+    boost::asio::io_context clientIo;
+    auto work = boost::asio::make_work_guard(clientIo);
+    tcp::acceptor acceptor(clientIo, tcp::endpoint(tcp::v4(), 0));
+    auto sender = std::make_shared<bingo::network::TcpConnection>(clientIo);
+
+    std::promise<boost::system::error_code> connectPromise;
+    auto connectFuture = connectPromise.get_future();
+    sender->asyncConnect(
+        "127.0.0.1",
+        acceptor.local_endpoint().port(),
+        [&connectPromise](const boost::system::error_code& error) {
+            connectPromise.set_value(error);
+        }
+    );
+
+    std::thread clientThread([&clientIo] { clientIo.run(); });
 
     try {
-        while (true) {
-            sender.sendMessage(message);
-        }
+        const tcp::socket silentPeer = acceptor.accept();
+
+        require(
+            connectFuture.wait_for(std::chrono::seconds(3)) ==
+                std::future_status::ready &&
+                !connectFuture.get(),
+            "async client failed to connect to the silent peer"
+        );
+
+        Message message;
+        message.payload = {{"data", std::string(8000, 'x')}};
+
+        std::promise<boost::system::error_code> sendPromise;
+        auto sendFuture = sendPromise.get_future();
+        auto sendNext = std::make_shared<std::function<void()>>();
+
+        *sendNext = [sender, message, sendNext, &sendPromise]() {
+            sender->asyncSendMessage(
+                message,
+                [sendNext, &sendPromise](
+                    const boost::system::error_code& error
+                ) {
+                    if (error) {
+                        sendPromise.set_value(error);
+                        *sendNext = {};
+                        return;
+                    }
+
+                    (*sendNext)();
+                }
+            );
+        };
+
+        (*sendNext)();
+
+        require(
+            sendFuture.wait_for(std::chrono::seconds(10)) ==
+                std::future_status::ready,
+            "a peer that never reads did not time out the asynchronous send"
+        );
+
+        require(
+            sendFuture.get() == boost::asio::error::timed_out,
+            "a peer that never reads must report timed_out"
+        );
+
+        std::promise<boost::system::error_code> closePromise;
+        auto closeFuture = closePromise.get_future();
+        sender->asyncClose(
+            [&closePromise](const boost::system::error_code& error) {
+                closePromise.set_value(error);
+            }
+        );
+        require(
+            closeFuture.wait_for(std::chrono::seconds(3)) ==
+                std::future_status::ready &&
+                !closeFuture.get(),
+            "timed-out asynchronous connection did not close"
+        );
+
+        work.reset();
+        clientThread.join();
     }
-    catch (const boost::system::system_error& error) {
-        require(error.code() == boost::asio::error::timed_out,
-                "a peer that never reads must time out the send");
+    catch (...) {
+        work.reset();
+        clientIo.stop();
+        if (clientThread.joinable()) {
+            clientThread.join();
+        }
+        throw;
     }
 }
-#endif
+
+
 
 }
 
@@ -197,12 +281,10 @@ int main() {
 
     try {
         testLeaveRoom(io, server.getPort());
-        testTimers(io);
-        testWaitingHostStays(io);
+        testTimers();
+        testWaitingHostStays();
         testDiscovery();
-#ifndef _WIN32
         testSendTimeout(io);
-#endif
         std::cout << "Room exit and send timeout tests passed.\n";
     }
     catch (const std::exception& exception) {

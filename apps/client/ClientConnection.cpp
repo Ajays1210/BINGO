@@ -3,13 +3,19 @@
 #include "ClientInput.h"
 #include "ClientRequests.h"
 #include "bingo/network/Discovery.h"
+#include "bingo/protocol/Payloads.h"
 #include "bingo/network/Port.h"
 #include "bingo/platform/TerminalInput.h"
 
 #include <chrono>
 #include <csignal>
 #include <future>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <cstdlib>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 #include <string>
 
@@ -18,6 +24,62 @@ ClientConnection::ClientConnection()
           std::make_shared<bingo::network::TcpConnection>(ioContext)),
       signals(ioContext, SIGINT, SIGTERM) {
 }
+
+namespace {
+
+std::filesystem::path sessionFilePath(
+    const std::string& server, std::uint16_t port, const std::string& name
+) {
+    const std::string file = "session-" + std::to_string(std::hash<std::string>{}(
+        server + '\n' + std::to_string(port) + '\n' + name)) + ".txt";
+#ifdef _WIN32
+    const char* base = std::getenv("APPDATA");
+    if (base == nullptr || *base == '\0') return {};
+    return std::filesystem::path(base) / "BINGO" / file;
+#else
+    const char* base = std::getenv("HOME");
+    if (base == nullptr || *base == '\0') return {};
+    return std::filesystem::path(base) / ".config" / "bingo" / file;
+#endif
+}
+
+std::string loadResumeToken(
+    const std::string& server, std::uint16_t port, const std::string& name
+) {
+    const auto path = sessionFilePath(server, port, name);
+    if (path.empty()) return {};
+    std::ifstream input(path);
+    std::string savedServer, savedName, token;
+    unsigned savedPort = 0;
+    if (!std::getline(input, savedServer) || !(input >> savedPort)) return {};
+    input.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
+    if (!std::getline(input, savedName) || !std::getline(input, token)) return {};
+    return savedServer == server && savedPort == port && savedName == name
+        ? token : std::string{};
+}
+
+void saveResumeToken(
+    const std::string& server, std::uint16_t port,
+    const std::string& name, const std::string& token
+) {
+    const auto path = sessionFilePath(server, port, name);
+    if (path.empty() || token.empty()) return;
+    std::error_code error;
+    std::filesystem::create_directories(path.parent_path(), error);
+    if (error) return;
+    {
+        std::ofstream output(path, std::ios::trunc);
+        if (!output) return;
+        output << server << '\n' << port << '\n' << name << '\n' << token << '\n';
+    }
+    std::filesystem::permissions(
+        path, std::filesystem::perms::owner_read |
+              std::filesystem::perms::owner_write,
+        std::filesystem::perm_options::replace, error
+    );
+}
+
+} // namespace
 
 ConnectionStartResult ClientConnection::start(
     int argc,
@@ -29,7 +91,7 @@ ConnectionStartResult ClientConnection::start(
     if (argc > 3 ||
         (argc == 3 && !bingo::network::parsePort(argv[2], port))) {
         std::cerr << "Usage: bingo_client [SERVER_IP] [PORT]\n";
-        return {false, 1, 0};
+        return {false, 1, 0, {}, false};
     }
 
     // Start signal handling before requesting any terminal input.
@@ -46,19 +108,33 @@ ConnectionStartResult ClientConnection::start(
 
             (void)signal;
 
+            // Ctrl+C is a deliberate exit, so leave the room before closing.
+            if (authenticated) {
+                bingo::protocol::Message leave;
+                leave.type = bingo::protocol::MessageType::LEAVE_ROOM;
+                leave.requestId = 0x7fffffff;
+                tcpConnection->asyncSendMessage(
+                    leave,
+                    [connection = tcpConnection](
+                        const boost::system::error_code&) {
+                        (void)connection->asyncClose();
+                    });
+            }
+
             if (const auto queue = weakMessages.lock()) {
                 {
                     std::lock_guard<std::mutex> lock(queue->mutex);
 
-                    queue->stopped = true;
-                    queue->inputAvailable = false;
+                    queue->stop();
                 }
 
                 queue->condition.notify_all();
             }
 
             // Interrupt pending connection, send, and receive operations.
-            (void)tcpConnection->asyncClose();
+            if (!authenticated) {
+                (void)tcpConnection->asyncClose();
+            }
         }
     );
 
@@ -73,7 +149,7 @@ ConnectionStartResult ClientConnection::start(
     const auto getStartupInputState = [&]() {
         std::lock_guard<std::mutex> lock(messages->mutex);
 
-        return messages->stopped
+        return messages->isStopped()
             ? bingo::platform::InputState::STOP
             : bingo::platform::InputState::ENABLED;
     };
@@ -88,7 +164,7 @@ ConnectionStartResult ClientConnection::start(
     );
 
     if (!playerNameInput.has_value()) {
-        return {false, 130, 0};
+        return {false, 130, 0, {}, false};
     }
 
     const std::string playerName = *playerNameInput;
@@ -102,7 +178,7 @@ ConnectionStartResult ClientConnection::start(
         std::cerr << "Player name cannot exceed "
                   << bingo::protocol::Message::MAX_PLAYER_NAME_LENGTH
                   << " characters.\n";
-        return {false, 1, 0};
+        return {false, 1, 0, {}, false};
     }
 
     std::cout << "\nConnecting to BINGO Server...\n";
@@ -121,7 +197,7 @@ ConnectionStartResult ClientConnection::start(
         );
 
         if (!serverAddressInput.has_value()) {
-            return {false, 130, 0};
+            return {false, 130, 0, {}, false};
         }
 
         serverAddress = *serverAddressInput;
@@ -143,8 +219,8 @@ ConnectionStartResult ClientConnection::start(
     {
         std::lock_guard<std::mutex> lock(messages->mutex);
 
-        if (messages->stopped) {
-            return {false, 130, 0};
+        if (messages->isStopped()) {
+            return {false, 130, 0, {}, false};
         }
     }
 
@@ -175,8 +251,8 @@ ConnectionStartResult ClientConnection::start(
         {
             std::lock_guard<std::mutex> lock(messages->mutex);
 
-            if (messages->stopped) {
-                return {false, 130, 0};
+            if (messages->isStopped()) {
+                return {false, 130, 0, {}, false};
             }
         }
 
@@ -186,20 +262,25 @@ ConnectionStartResult ClientConnection::start(
     {
         std::lock_guard<std::mutex> lock(messages->mutex);
 
-        if (messages->stopped) {
-            return {false, 130, 0};
+        if (messages->isStopped()) {
+            return {false, 130, 0, {}, false};
         }
     }
 
     std::cout << "Connected to BINGO Server!\n";
 
+    const std::string resumeToken =
+        loadResumeToken(serverAddress, port, playerName);
+
     bingo::protocol::Message connectMessage;
 
     connectMessage.type = bingo::protocol::MessageType::CONNECT;
     connectMessage.requestId = 1;
-    connectMessage.payload = {
-        {"player_name", playerName}
-    };
+    connectMessage.payload =
+        bingo::protocol::ConnectRequest{playerName,
+            resumeToken.empty() ? std::nullopt
+                                : std::optional<std::string>(resumeToken)
+        }.toJson();
 
     sendAsyncAndWait(tcpConnection, connectMessage);
 
@@ -218,19 +299,50 @@ ConnectionStartResult ClientConnection::start(
         );
     }
 
-    const std::uint64_t playerId =
-        connectResponse.payload.at("player_id")
-            .get<std::uint64_t>();
+    const auto connected =
+        bingo::protocol::ConnectedResponse::fromJson(
+            connectResponse.payload
+        );
+
+    if (!connected) {
+        throw std::runtime_error("Invalid CONNECTED response payload");
+    }
+
+    authenticated = true;
+
+    const std::uint64_t playerId = connected->playerId;
+    if (connected->resumeToken) {
+        saveResumeToken(
+            serverAddress, port, playerName, *connected->resumeToken
+        );
+    }
 
     std::cout << "\nSuccessfully connected to BINGO Server!\n";
+    if (connected->resumed) {
+        std::cout << "Previous game session restored.\n";
+    }
+    else if (!resumeToken.empty() && !connected->resumeToken) {
+        std::cout << "Your earlier session is still connected, so this is a "
+                     "new one. If that connection was lost, restart the client "
+                     "in a few seconds to resume it.\n";
+    }
+    // Let the restored room or game arrive before drawing any menu.
+    if (connected->resumed) {
+        std::unique_lock<std::mutex> lock(messages->mutex);
+        messages->condition.wait_for(lock, std::chrono::milliseconds(500), [&] {
+            return messages->resumedRoom || messages->isGameStarted() ||
+                   messages->isStopped();
+        });
+    }
+
     std::cout << "Player ID: " << playerId << '\n';
 
     std::cout << "Player name: "
-              << connectResponse.payload.at("player_name")
-                     .get<std::string>()
-              << '\n';
+              << connected->playerName << '\n';
 
-    return {true, 0, playerId};
+    return {true, 0, playerId,
+            connected->resumeToken.value_or(std::string{}),
+            connected->resumed};
 }
 
 const std::shared_ptr<bingo::network::TcpConnection>&

@@ -1,10 +1,12 @@
 #include "ClientReceiver.h"
+#include "bingo/protocol/Payloads.h"
 #include "TerminalRendering.h"
 #include "bingo/platform/TerminalInput.h"
 
 #include <boost/asio.hpp>
 
 #include <iostream>
+#include <stdexcept>
 #include <utility>
 
 class ClientReceiveLoop
@@ -31,7 +33,7 @@ private:
 
         {
             std::lock_guard<std::mutex> lock(state->mutex);
-            state->stopped = true;
+            state->stop();
         }
 
         state->condition.notify_all();
@@ -50,7 +52,7 @@ private:
             {
                 std::lock_guard<std::mutex> lock(state->mutex);
 
-                if (state->stopped) {
+                if (state->isStopped()) {
                     return;
                 }
             }
@@ -105,15 +107,29 @@ private:
                 if (message.type ==
     bingo::protocol::MessageType::PLAYER_JOINED) {
 
-                    const std::string playerName =
-                        message.payload.at("player_name").get<std::string>();
+                    const auto notification =
+                        bingo::protocol::PlayerJoinedNotification::fromJson(
+                            message.payload
+                        );
+
+                    if (!notification) {
+                        throw std::runtime_error(
+                            "Invalid PLAYER_JOINED payload"
+                        );
+                    }
+
+                    const std::string& playerName = notification->playerName;
+                    const bool isSelf = notification->isSelf;
 
                     {
                         std::lock_guard<std::mutex> lock(messageQueue.mutex);
 
                         messageQueue.terminalNotifications.push_back(
-                            playerName + " joined your room. "
-                            "Mark yourself Ready to start."
+                            isSelf
+                                ? "You joined the room. "
+                                  "Wait for the other player or mark yourself Ready."
+                                : playerName + " joined your room. "
+                                  "Mark yourself Ready to start."
                         );
                     }
 
@@ -121,10 +137,39 @@ private:
     }
 
                 else if (message.type ==
+                         bingo::protocol::MessageType::ROOM_JOINED &&
+                         message.requestId == 0) {
+                    const auto summary =
+                        bingo::protocol::RoomSummaryResponse::fromJson(
+                            message.payload
+                        );
+                    if (!summary) {
+                        throw std::runtime_error("Invalid restored ROOM_JOINED payload");
+                    }
+                    {
+                        std::lock_guard<std::mutex> lock(messageQueue.mutex);
+                        messageQueue.currentRoomId = summary->roomId;
+                        messageQueue.resumedRoom = true;
+                        messageQueue.setPhase(ClientPhase::InRoom);
+                    }
+                    messageQueue.condition.notify_all();
+                }
+
+                else if (message.type ==
                     bingo::protocol::MessageType::PLAYER_READY) {
 
-                    const std::string playerName =
-                        message.payload.at("player_name").get<std::string>();
+                    const auto notification =
+                        bingo::protocol::PlayerReadyNotification::fromJson(
+                            message.payload
+                        );
+
+                    if (!notification) {
+                        throw std::runtime_error(
+                            "Invalid PLAYER_READY payload"
+                        );
+                    }
+
+                    const std::string& playerName = notification->playerName;
 
                     {
                         std::lock_guard<std::mutex> lock(messageQueue.mutex);
@@ -140,9 +185,22 @@ private:
                 else if (message.type ==
                          bingo::protocol::MessageType::GAME_START) {
 
+                    const auto gameStart =
+                        bingo::protocol::GameStartNotification::fromJson(
+                            message.payload
+                        );
+                    if (!gameStart) {
+                        throw std::runtime_error("Invalid GAME_START payload");
+                    }
+
                     const std::uint64_t currentPlayerId =
-                        message.payload.at("current_player_id")
-                            .get<std::uint64_t>();
+                        gameStart->currentPlayerId;
+                    {
+                        std::lock_guard<std::mutex> lock(messageQueue.mutex);
+                        if (gameStart->roomId) {
+                            messageQueue.currentRoomId = *gameStart->roomId;
+                        }
+                    }
 
                     {
                         std::lock_guard<std::mutex> outputLock(
@@ -159,8 +217,7 @@ private:
                             << "=====================================\n";
 
                         const std::uint64_t yourPlayerId =
-                            message.payload.at("player_id")
-                                .get<std::uint64_t>();
+                            gameStart->playerId;
 
                         {
                             std::lock_guard<std::mutex> lock(
@@ -170,13 +227,9 @@ private:
                             messageQueue.ownPlayerId = yourPlayerId;
                             messageQueue.playerNames.clear();
 
-                            for (const auto& player :
-                                 message.payload.at("players")) {
-                                messageQueue.playerNames[
-                                    player.at("player_id")
-                                        .get<std::uint64_t>()] =
-                                    player.at("player_name")
-                                        .get<std::string>();
+                            for (const auto& player : gameStart->players) {
+                                messageQueue.playerNames[player.playerId] =
+                                    player.playerName;
                             }
                         }
 
@@ -196,15 +249,14 @@ private:
                                       << " gets the first turn.\n";
                         }
 
-                        if (message.payload.contains("turn_seconds")) {
+                        if (gameStart->turnSeconds) {
                             std::cout << "Each turn lasts "
-                                      << message.payload.at("turn_seconds")
-                                             .get<int>()
+                                      << *gameStart->turnSeconds
                                       << " seconds.\n";
                         }
 
                         displayBoard(
-                            message.payload.at("board"),
+                            gameStart->boardJson(),
                             nlohmann::json::array()
                         );
 
@@ -224,16 +276,7 @@ private:
 
                         messageQueue.currentPlayerId = currentPlayerId;
 
-                        messageQueue.gameStarted = true;
-                        messageQueue.gameOver = false;
-                        messageQueue.gameOverMessageReceived = false;
-                        messageQueue.opponentDisconnected = false;
-
-                        messageQueue.movePending = false;
-                        messageQueue.inputAvailable = false;
-
-                        messageQueue.inputValue.clear();
-                        messageQueue.inputError.clear();
+                        messageQueue.startGame();
 
                         ++messageQueue.stateVersion;
                     }
@@ -244,8 +287,14 @@ private:
                 else if (message.type ==
                          bingo::protocol::MessageType::TURN_SKIPPED) {
 
-                    const auto next = message.payload.at("next_player_id")
-                        .get<std::uint64_t>();
+                    const auto notification =
+                        bingo::protocol::TurnSkippedNotification::fromJson(
+                            message.payload
+                        );
+                    if (!notification) {
+                        throw std::runtime_error("Invalid TURN_SKIPPED payload");
+                    }
+                    const auto next = notification->nextPlayerId;
 
                     {
                         std::lock_guard<std::mutex> outputLock(
@@ -272,25 +321,22 @@ private:
                 else if (message.type ==
                          bingo::protocol::MessageType::GAME_STATE) {
 
+                    const auto gameState =
+                        bingo::protocol::GameStateNotification::fromJson(
+                            message.payload
+                        );
+                    if (!gameState) {
+                        throw std::runtime_error("Invalid GAME_STATE payload");
+                    }
+
                     const std::uint64_t callerPlayerId =
-                        message.payload.at("caller_player_id")
-                            .get<std::uint64_t>();
-
-                    const int calledNumber =
-                        message.payload.at("called_number")
-                            .get<int>();
-
+                        gameState->callerPlayerId;
+                    const int calledNumber = gameState->calledNumber;
                     const std::uint64_t nextPlayerId =
-                        message.payload.at("next_player_id")
-                            .get<std::uint64_t>();
-
+                        gameState->nextPlayerId;
                     const std::size_t completedLines =
-                        message.payload.at("completed_lines")
-                            .get<std::size_t>();
-
-                    const bool gameOver =
-                        message.payload.at("game_over")
-                            .get<bool>();
+                        gameState->completedLines;
+                    const bool gameOver = gameState->gameOver;
 
                     // Print the complete game state before enabling the next turn.
                     {
@@ -319,8 +365,8 @@ private:
                             << completedLines << " / 5\n";
 
                         displayBoard(
-                            message.payload.at("board"),
-                            message.payload.at("number_history")
+                            gameState->boardJson(),
+                            gameState->historyJson()
                         );
 
                         if (!gameOver) {
@@ -344,7 +390,7 @@ private:
                         );
 
                         messageQueue.currentPlayerId = nextPlayerId;
-                        messageQueue.gameOver = gameOver;
+                        messageQueue.setGameOverPendingNotification(gameOver);
 
                         ++messageQueue.stateVersion;
                     }
@@ -361,13 +407,19 @@ private:
                         );
 
                         // Stop accepting game input immediately.
-                        messageQueue.gameOver = true;
+                        messageQueue.setPhase(ClientPhase::GameOverPendingNotification);
 
                         ++messageQueue.stateVersion;
                     }
 
-                    const bool tie =
-                        message.payload.at("tie").get<bool>();
+                    const auto gameOver =
+                        bingo::protocol::GameOverNotification::fromJson(
+                            message.payload
+                        );
+                    if (!gameOver) {
+                        throw std::runtime_error("Invalid GAME_OVER payload");
+                    }
+                    const bool tie = gameOver->tie;
 
                     {
                         // Print the complete GAME OVER screen first.
@@ -388,12 +440,9 @@ private:
                             std::cout
                                 << "The game ended in a TIE!\n";
                         }
-                        else if (
-                            !message.payload.at("winner_id").is_null()
-                        ) {
+                        else if (gameOver->winnerId) {
                             const std::uint64_t winnerId =
-                                message.payload.at("winner_id")
-                                    .get<std::uint64_t>();
+                                *gameOver->winnerId;
 
                             if (winnerId == messageQueue.ownPlayerId) {
                                 std::cout << "Congratulations, you win!\n";
@@ -416,10 +465,45 @@ private:
                         );
 
                         // Notify the main thread only after printing is complete.
-                        messageQueue.gameOverMessageReceived = true;
+                        messageQueue.setGameOverNotificationReceived();
                     }
 
                     messageQueue.condition.notify_all();
+                }
+
+                else if (message.type ==
+                         bingo::protocol::MessageType::PLAYER_CONNECTION_LOST) {
+                    const auto notification =
+                        bingo::protocol::PlayerDisconnectedNotification::fromJson(
+                            message.payload
+                        );
+                    if (!notification) {
+                        throw std::runtime_error("Invalid PLAYER_CONNECTION_LOST payload");
+                    }
+                    std::lock_guard<std::mutex> outputLock(
+                        bingo::platform::TerminalInput::outputMutex()
+                    );
+                    std::cout << "\nOpponent temporarily disconnected. "
+                                 "The game is paused while they reconnect.\n";
+                    if (notification->message) {
+                        std::cout << *notification->message << '\n';
+                    }
+                }
+
+                else if (message.type ==
+                         bingo::protocol::MessageType::PLAYER_RECONNECTED) {
+                    const auto notification =
+                        bingo::protocol::PlayerJoinedNotification::fromJson(
+                            message.payload
+                        );
+                    if (!notification) {
+                        throw std::runtime_error("Invalid PLAYER_RECONNECTED payload");
+                    }
+                    std::lock_guard<std::mutex> outputLock(
+                        bingo::platform::TerminalInput::outputMutex()
+                    );
+                    std::cout << "\nOpponent " << notification->playerName
+                              << " reconnected. The game has resumed.\n";
                 }
 
                 else if (message.type ==
@@ -440,14 +524,17 @@ private:
                         std::cout
                             << "=====================================\n";
 
-                        if (
-                            message.payload.contains("message") &&
-                            message.payload.at("message").is_string()
-                        ) {
-                            std::cout
-                                << message.payload.at("message")
-                                       .get<std::string>()
-                                << '\n';
+                        const auto disconnected =
+                            bingo::protocol::PlayerDisconnectedNotification::
+                                fromJson(message.payload);
+                        if (!disconnected) {
+                            throw std::runtime_error(
+                                "Invalid PLAYER_DISCONNECTED payload"
+                            );
+                        }
+
+                        if (disconnected->message) {
+                            std::cout << *disconnected->message << '\n';
                         }
                         else {
                             std::cout
@@ -469,8 +556,7 @@ private:
                             messageQueue.mutex
                         );
 
-                        messageQueue.opponentDisconnected = true;
-                        messageQueue.gameOver = true;
+                        messageQueue.setPhase(ClientPhase::OpponentDisconnected);
 
                         ++messageQueue.stateVersion;
                     }
@@ -482,8 +568,14 @@ private:
                 else if (message.type ==
                          bingo::protocol::MessageType::REMATCH) {
 
-                    const std::string status =
-                        message.payload.at("status").get<std::string>();
+                    const auto rematch =
+                        bingo::protocol::RematchNotification::fromJson(
+                            message.payload
+                        );
+                    if (!rematch) {
+                        throw std::runtime_error("Invalid REMATCH payload");
+                    }
+                    const std::string& status = rematch->status;
 
                     if (status == "waiting") {
                         {

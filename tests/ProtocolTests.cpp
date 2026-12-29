@@ -15,7 +15,7 @@ namespace {
 
 nlohmann::json makeValidJson() {
     return {
-        {"version", 1},
+        {"version", Message::CURRENT_VERSION},
         {"type", "CONNECT"},
         {"request_id", 1001},
         {"payload", nlohmann::json::object()}
@@ -106,7 +106,7 @@ bool testInvalidMessageType() {
 
 bool testUnsupportedVersion() {
     auto json = makeValidJson();
-    json["version"] = 2;
+    json["version"] = Message::CURRENT_VERSION + 1;
 
     std::string error;
     const auto result = Message::fromJson(json, error);

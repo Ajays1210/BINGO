@@ -9,15 +9,11 @@
 #include <exception>
 #include <iostream>
 #include <future>
+#include <functional>
 #include <set>
 #include <thread>
 #include <vector>
 
-#ifdef _WIN32
-#include <winsock2.h>
-#else
-#include <sys/ioctl.h>
-#endif
 
 using namespace std::chrono_literals;
 
@@ -39,44 +35,6 @@ bool readExactUntil(boost::asio::ip::tcp::socket& socket,
     return offset == size;
 }
 
-bool nativeBytesAvailable(
-    boost::asio::ip::tcp::socket::native_handle_type socket,
-    std::size_t& available) {
-#ifdef _WIN32
-    u_long bytes = 0;
-    if (ioctlsocket(socket, FIONREAD, &bytes) != 0) {
-        return false;
-    }
-    available = static_cast<std::size_t>(bytes);
-#else
-    int bytes = 0;
-    if (ioctl(socket, FIONREAD, &bytes) != 0 || bytes < 0) {
-        return false;
-    }
-    available = static_cast<std::size_t>(bytes);
-#endif
-    return true;
-}
-
-bool waitForAvailableBytes(
-    boost::asio::ip::tcp::socket::native_handle_type socket,
-    std::size_t expected,
-    bool shouldBeAvailable,
-    std::chrono::steady_clock::duration timeout) {
-    const auto deadline = std::chrono::steady_clock::now() + timeout;
-    while (std::chrono::steady_clock::now() < deadline) {
-        std::size_t available = 0;
-        if (!nativeBytesAvailable(socket, available)) {
-            return false;
-        }
-        if ((shouldBeAvailable && available >= expected) ||
-            (!shouldBeAvailable && available == 0)) {
-            return true;
-        }
-        std::this_thread::sleep_for(1ms);
-    }
-    return false;
-}
 }
 
 int main() {
@@ -94,9 +52,36 @@ int main() {
     auto connection = std::make_shared<bingo::network::TcpConnection>(std::move(accepted));
 
     std::atomic<int> received{0};
+    std::atomic<int> additionalReceived{0};
+    std::promise<boost::system::error_code> additionalReceivePromise;
+    auto additionalReceiveFuture = additionalReceivePromise.get_future();
+    std::function<void()> readAdditional;
+    readAdditional = [&] {
+        connection->asyncReceiveMessage(
+            [&](const auto& error, auto message) {
+                if (error) {
+                    additionalReceivePromise.set_value(error);
+                    return;
+                }
+                if (message.requestId != 8 && message.requestId != 9) {
+                    additionalReceivePromise.set_value(
+                        boost::asio::error::invalid_argument);
+                    return;
+                }
+                if (++additionalReceived == 2) {
+                    additionalReceivePromise.set_value({});
+                } else {
+                    readAdditional();
+                }
+            });
+    };
+
     auto work = boost::asio::make_work_guard(io);
     connection->asyncReceiveMessage([&](const auto& error, auto message) {
-        if (!error && message.requestId == 7) ++received;
+        if (!error && message.requestId == 7) {
+            ++received;
+            readAdditional();
+        }
     });
     std::thread ioThread([&] { io.run(); });
 
@@ -107,7 +92,30 @@ int main() {
     std::this_thread::sleep_for(10ms);
     boost::asio::write(peer, boost::asio::buffer(encoded.data() + 2, 2));
     std::this_thread::sleep_for(10ms);
-    boost::asio::write(peer, boost::asio::buffer(encoded.data() + 4, encoded.size() - 4));
+    boost::asio::write(peer, boost::asio::buffer(encoded.data() + 4, 3));
+    std::this_thread::sleep_for(10ms);
+    boost::asio::write(
+        peer,
+        boost::asio::buffer(encoded.data() + 7, encoded.size() - 7));
+
+    const auto firstReadDeadline = std::chrono::steady_clock::now() + 2s;
+    while (received.load() != 1 &&
+           std::chrono::steady_clock::now() < firstReadDeadline) {
+        std::this_thread::sleep_for(1ms);
+    }
+
+    bingo::protocol::Message secondInbound;
+    secondInbound.requestId = 8;
+    bingo::protocol::Message thirdInbound;
+    thirdInbound.requestId = 9;
+    const auto secondFrame =
+        bingo::protocol::Frame::encode(secondInbound.serialize());
+    const auto thirdFrame =
+        bingo::protocol::Frame::encode(thirdInbound.serialize());
+    std::vector<std::uint8_t> combinedFrames = secondFrame;
+    combinedFrames.insert(
+        combinedFrames.end(), thirdFrame.begin(), thirdFrame.end());
+    boost::asio::write(peer, boost::asio::buffer(combinedFrames));
 
     std::atomic<int> sends{0};
     constexpr std::uint64_t SEND_COUNT = 32;
@@ -198,7 +206,9 @@ int main() {
     }
 
     const auto deadline = std::chrono::steady_clock::now() + 2s;
-    while ((received.load() != 1 || sends.load() != SEND_COUNT) &&
+    while ((received.load() != 1 ||
+            additionalReceiveFuture.wait_for(0s) != std::future_status::ready ||
+            sends.load() != SEND_COUNT) &&
            std::chrono::steady_clock::now() < deadline) {
         std::this_thread::sleep_for(1ms);
     }
@@ -232,7 +242,10 @@ int main() {
     ioThread.join();
     peer.close();
 
-    if (received != 1 || sends != SEND_COUNT || receivedIds.size() != SEND_COUNT ||
+    if (received != 1 ||
+        additionalReceiveFuture.wait_for(0s) != std::future_status::ready ||
+        additionalReceiveFuture.get() || additionalReceived != 2 ||
+        sends != SEND_COUNT || receivedIds.size() != SEND_COUNT ||
         closed != 3 || cancelledRead != 1 || !closeSawReadCompletion ||
         !readSawClosing ||
         connection->isOpen() || readError) {
@@ -242,40 +255,6 @@ int main() {
                   << readError.message() << '\n';
         return 1;
     }
-
-    boost::asio::io_context syncIo;
-    bingo::network::TcpConnection syncConnection(syncIo);
-    syncConnection.close();
-    bool mismatchReported = false;
-    syncConnection.asyncClose([&](const auto& error) {
-        mismatchReported = error == boost::asio::error::operation_not_supported;
-    });
-    syncIo.run();
-    if (!mismatchReported) { std::cerr << "sync mismatch failed\n"; return 1; }
-
-    boost::asio::io_context asyncIo;
-    auto asyncConnection = std::make_shared<bingo::network::TcpConnection>(asyncIo);
-    asyncConnection->asyncClose(); // Permanently selects asynchronous mode.
-    asyncIo.run();
-    bool syncSendRejected = false;
-    try {
-        asyncConnection->sendMessage(bingo::protocol::Message{});
-    } catch (const std::logic_error&) {
-        syncSendRejected = true;
-    }
-    bool syncReceiveRejected = false;
-    try {
-        static_cast<void>(asyncConnection->receiveMessage());
-    } catch (const std::logic_error&) {
-        syncReceiveRejected = true;
-    }
-    bool syncCloseRejected = false;
-    try {
-        asyncConnection->close();
-    } catch (const std::logic_error&) {
-        syncCloseRejected = true;
-    }
-    if (!syncSendRejected || !syncReceiveRejected || !syncCloseRejected) { std::cerr << "mode mismatch failed\n"; return 1; }
 
     boost::asio::io_context writeIo;
     Tcp::acceptor writeAcceptor(writeIo, Tcp::endpoint(Tcp::v4(), 0));
@@ -436,213 +415,68 @@ int main() {
     }
 
     {
-        boost::asio::io_context syncConnectIo;
-        Tcp::acceptor syncAcceptor(syncConnectIo, Tcp::endpoint(Tcp::v4(), 0));
-        Tcp::socket acceptedPeer(syncConnectIo);
-        std::promise<boost::system::error_code> acceptPromise;
-        auto acceptFuture = acceptPromise.get_future();
-        syncAcceptor.async_accept(acceptedPeer,
-            [&](const boost::system::error_code& error) {
-                acceptPromise.set_value(error);
-            });
-        auto syncConnectedClient =
-            std::make_shared<bingo::network::TcpConnection>(syncConnectIo);
-        std::thread acceptThread([&] { syncConnectIo.run(); });
-        try {
-            syncConnectedClient->connect(
-                "127.0.0.1", syncAcceptor.local_endpoint().port());
-        } catch (const boost::system::system_error& error) {
-            std::cerr << "synchronous IPv4 connect threw: " << error.what()
-                      << '\n';
-            syncConnectedClient->close();
-            syncConnectIo.stop();
-            acceptThread.join();
-            return 1;
-        }
-        if (acceptFuture.wait_for(3s) != std::future_status::ready ||
-            acceptFuture.get() || !syncConnectedClient->isOpen()) {
-            std::cerr << "sync connect failed\n";
-            syncConnectedClient->close();
-            acceptThread.join();
-            return 1;
-        }
-        syncConnectedClient->close();
-        syncConnectIo.stop();
-        acceptThread.join();
-    }
+        const auto verifyInvalidFrame = [](
+            const std::array<std::uint8_t, 4>& header,
+            const char* description
+        ) {
+            boost::asio::io_context invalidIo;
+            Tcp::acceptor invalidAcceptor(
+                invalidIo, Tcp::endpoint(Tcp::v4(), 0));
+            Tcp::socket invalidPeer(invalidIo);
+            invalidPeer.connect(Tcp::endpoint(
+                boost::asio::ip::address_v4::loopback(),
+                invalidAcceptor.local_endpoint().port()));
+            Tcp::socket invalidAccepted(invalidIo);
+            invalidAcceptor.accept(invalidAccepted);
+            auto invalidConnection =
+                std::make_shared<bingo::network::TcpConnection>(
+                    std::move(invalidAccepted));
+            auto invalidWork = boost::asio::make_work_guard(invalidIo);
+            std::promise<boost::system::error_code> invalidPromise;
+            auto invalidFuture = invalidPromise.get_future();
+            invalidConnection->asyncReceiveMessage(
+                [&invalidPromise](const auto& error, auto) {
+                    invalidPromise.set_value(error);
+                });
+            std::thread invalidThread([&] { invalidIo.run(); });
+            boost::asio::write(
+                invalidPeer, boost::asio::buffer(header));
 
-    // Isolate synchronous receive interruption from server handler cleanup.
-    // Queue a partial frame before starting receiveMessage(), then observe the
-    // accepted socket's receive queue drain. With no fourth header byte sent,
-    // receiveMessage() has consumed the partial header and must wait for more.
-    {
-        boost::asio::io_context shutdownIo;
-        Tcp::acceptor shutdownAcceptor(
-            shutdownIo, Tcp::endpoint(Tcp::v4(), 0));
-        Tcp::socket shutdownPeer(shutdownIo);
-        shutdownPeer.connect(Tcp::endpoint(
-            boost::asio::ip::address_v4::loopback(),
-            shutdownAcceptor.local_endpoint().port()));
-        Tcp::socket shutdownAccepted(shutdownIo);
-        shutdownAcceptor.accept(shutdownAccepted);
-
-        if (shutdownAccepted.non_blocking()) {
-            std::cerr << "Accepted socket unexpectedly uses non-blocking mode\n";
-            return 1;
-        }
-
-        const auto acceptedNativeHandle = shutdownAccepted.native_handle();
-        const std::array<std::uint8_t, 3> partialHeader{0, 0, 0};
-        boost::asio::write(
-            shutdownPeer, boost::asio::buffer(partialHeader));
-        if (!waitForAvailableBytes(
-                acceptedNativeHandle, partialHeader.size(), true, 1s)) {
-            std::cerr << "Could not establish partial frame for synchronous "
-                         "receive shutdown test\n";
-            return 1;
-        }
-
-        auto blockedConnection =
-            std::make_shared<bingo::network::TcpConnection>(
-                std::move(shutdownAccepted));
-        std::promise<void> receiveEnteredPromise;
-        auto receiveEntered = receiveEnteredPromise.get_future();
-        std::promise<void> receiveFinishedPromise;
-        auto receiveFinished = receiveFinishedPromise.get_future();
-        std::exception_ptr receiveException;
-        std::chrono::steady_clock::time_point receiveFinishedAt;
-
-        std::thread receiveThread([
-            blockedConnection,
-            &receiveEnteredPromise,
-            &receiveFinishedPromise,
-            &receiveException,
-            &receiveFinishedAt] {
-            receiveEnteredPromise.set_value();
-            try {
-                static_cast<void>(blockedConnection->receiveMessage());
-            } catch (...) {
-                receiveException = std::current_exception();
+            bool rejected = false;
+            if (invalidFuture.wait_for(2s) == std::future_status::ready) {
+                rejected =
+                    invalidFuture.get() == boost::asio::error::message_size;
             }
-            receiveFinishedAt = std::chrono::steady_clock::now();
-            receiveFinishedPromise.set_value();
-        });
 
-        if (receiveEntered.wait_for(1s) != std::future_status::ready ||
-            !waitForAvailableBytes(
-                acceptedNativeHandle, partialHeader.size(), false, 1s)) {
-            shutdownPeer.close();
-            if (receiveFinished.wait_for(2s) != std::future_status::ready) {
-                std::cerr << "Receive setup cleanup did not complete\n";
-                std::cerr.flush();
-                std::_Exit(1);
+            std::promise<void> closedPromise;
+            auto closedFuture = closedPromise.get_future();
+            invalidConnection->asyncClose(
+                [&closedPromise](const auto& error) {
+                    if (!error) closedPromise.set_value();
+                });
+            const bool closeCompleted =
+                closedFuture.wait_for(2s) == std::future_status::ready;
+            invalidWork.reset();
+            invalidThread.join();
+            invalidPeer.close();
+
+            if (!rejected || !closeCompleted) {
+                std::cerr << description
+                          << " incoming frame was not rejected cleanly\\n";
             }
-            receiveThread.join();
-            std::cerr << "Synchronous receive did not consume the partial "
-                         "frame before shutdown\n";
+            return rejected && closeCompleted;
+        };
+
+        const std::array<std::uint8_t, 4> zeroLengthHeader = {
+            0x00, 0x00, 0x00, 0x00
+        };
+        const std::array<std::uint8_t, 4> oversizedHeader = {
+            0x00, 0x00, 0x40, 0x01
+        };
+        if (!verifyInvalidFrame(zeroLengthHeader, "Zero-length") ||
+            !verifyInvalidFrame(oversizedHeader, "Oversized")) {
             return 1;
         }
-
-        // Give the exact-read loop time to enter its wait for the final byte.
-        if (receiveFinished.wait_for(25ms) == std::future_status::ready) {
-            receiveThread.join();
-            blockedConnection->close();
-            shutdownPeer.close();
-            std::cerr << "Synchronous receive unexpectedly completed without "
-                         "a complete frame\n";
-            return 1;
-        }
-
-        std::promise<void> shutdownFinishedPromise;
-        auto shutdownFinished = shutdownFinishedPromise.get_future();
-        std::chrono::steady_clock::duration shutdownDuration{};
-        std::chrono::steady_clock::time_point shutdownStartedAt;
-        std::exception_ptr shutdownException;
-        std::thread shutdownThread([
-            blockedConnection,
-            &shutdownFinishedPromise,
-            &shutdownDuration,
-            &shutdownStartedAt,
-            &shutdownException] {
-            shutdownStartedAt = std::chrono::steady_clock::now();
-            try {
-                blockedConnection->shutdown();
-            } catch (...) {
-                shutdownException = std::current_exception();
-                shutdownDuration = std::chrono::steady_clock::now() -
-                    shutdownStartedAt;
-                shutdownFinishedPromise.set_value();
-                return;
-            }
-            shutdownDuration = std::chrono::steady_clock::now() -
-                shutdownStartedAt;
-            shutdownFinishedPromise.set_value();
-        });
-
-        if (shutdownFinished.wait_for(1s) != std::future_status::ready) {
-            std::cerr << "TcpConnection::shutdown() itself did not complete "
-                         "within one second\n";
-            std::cerr.flush();
-            std::_Exit(1);
-        }
-        shutdownThread.join();
-
-        if (shutdownException) {
-            shutdownPeer.close();
-            if (receiveFinished.wait_for(2s) != std::future_status::ready) {
-                std::cerr << "Shutdown exception cleanup did not release the "
-                             "blocked read\n";
-                std::cerr.flush();
-                std::_Exit(1);
-            }
-            receiveThread.join();
-            blockedConnection->close();
-            std::cerr << "TcpConnection::shutdown() threw during blocked "
-                         "receive test\n";
-            return 1;
-        }
-
-        const bool receiveInterrupted =
-            receiveFinished.wait_for(1s) == std::future_status::ready;
-        if (!receiveInterrupted) {
-            // Closing the peer is only test cleanup: it distinguishes a
-            // blocked synchronous read from a delayed server cleanup path.
-            shutdownPeer.close();
-            if (receiveFinished.wait_for(2s) != std::future_status::ready) {
-                std::cerr << "Peer close did not release the blocked read; "
-                             "terminating the isolated test process\n";
-                std::cerr.flush();
-                std::_Exit(1);
-            }
-        }
-
-        receiveThread.join();
-        blockedConnection->close();
-        boost::system::error_code peerCloseError;
-        shutdownPeer.close(peerCloseError);
-
-        if (!receiveException) {
-            std::cerr << "Synchronous receive returned without reporting the "
-                         "shutdown or peer-close error\n";
-            return 1;
-        }
-
-        if (!receiveInterrupted) {
-            std::cerr << "TcpConnection::shutdown() returned in "
-                      << std::chrono::duration_cast<std::chrono::milliseconds>(
-                             shutdownDuration).count()
-                      << " ms, but did not promptly interrupt the blocked "
-                         "synchronous receive; peer close released it\n";
-            return 1;
-        }
-
-        std::cout << "Synchronous receive exited "
-                  << std::chrono::duration_cast<std::chrono::milliseconds>(
-                         receiveFinishedAt - shutdownStartedAt).count()
-                  << " ms after shutdown began; shutdown() took "
-                  << std::chrono::duration_cast<std::chrono::milliseconds>(
-                         shutdownDuration).count()
-                  << " ms\n";
     }
 
     std::cout << "TcpConnection asynchronous transport test passed\n";

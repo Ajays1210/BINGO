@@ -57,6 +57,7 @@ private:
 
     std::size_t startingPlayerIndex = 0;
     std::size_t currentTurn = 0;
+    std::uint64_t lastCallerId = 0;
 
     bool gameOver = false;
     bool tie = false;
@@ -102,6 +103,9 @@ public:
     void skipTurn();
 
     std::uint64_t getCurrentPlayerId() const;
+
+    // Player who called the most recent number; 0 before the first call.
+    std::uint64_t getLastCallerId() const;
 
     std::size_t getStartingPlayerIndex() const;
 

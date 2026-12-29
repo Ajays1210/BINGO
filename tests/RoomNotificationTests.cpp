@@ -16,9 +16,21 @@ void testJoinAndRematchNotices() {
     const auto bob = connectPlayer(b, "Bob", 1);
 
     joinRoom(b, createRoom(a, 2), 2);
-    const auto joined = receive(a, MessageType::PLAYER_JOINED, "join notice");
-    require(joined.payload.at("player_id").get<std::uint64_t>() == bob,
-            "join notice names the wrong player");
+    const auto ownerNotice =
+        receive(a, MessageType::PLAYER_JOINED, "owner join notice");
+    const auto joinerNotice =
+        receive(b, MessageType::PLAYER_JOINED, "joiner join notice");
+
+    for (const auto* notice : {&ownerNotice, &joinerNotice}) {
+        require(notice->payload.at("player_id").get<std::uint64_t>() == bob,
+                "join notice names the wrong player");
+        require(notice->payload.at("player_name").get<std::string>() == "Bob",
+                "join notice contains the wrong player name");
+    }
+    require(!ownerNotice.payload.at("is_self").get<bool>(),
+            "room owner received a self-join notification");
+    require(joinerNotice.payload.at("is_self").get<bool>(),
+            "joining player did not receive a self-join notification");
 
     a.sendMessage(request(MessageType::PLAYER_READY, 3));
     b.sendMessage(request(MessageType::PLAYER_READY, 3));

@@ -27,6 +27,12 @@ std::uint16_t DiscoveryResponder::port() const {
     return socket.local_endpoint().port();
 }
 
+void DiscoveryResponder::stop() {
+    boost::system::error_code ignored;
+    socket.cancel(ignored);
+    socket.close(ignored);
+}
+
 void DiscoveryResponder::receive() {
     socket.async_receive_from(
         boost::asio::buffer(request),
