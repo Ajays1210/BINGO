@@ -47,7 +47,6 @@ int runClientApplication(int argc, char* argv[]) {
 
     ClientSession session;
     session.messages = messageQueueOwner;
-    session.connection = clientConnection.connection();
 
     auto& inputThread = session.inputThread;
 
@@ -69,6 +68,9 @@ int runClientApplication(int argc, char* argv[]) {
 
             return connectionResult.exitCode;
         }
+
+        // Taken after start-up, which replaces the socket if an address fails.
+        session.connection = clientConnection.connection();
 
         const std::uint64_t playerId = connectionResult.playerId;
 

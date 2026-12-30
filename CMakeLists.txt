@@ -333,6 +333,9 @@ if(UNIX)
     add_executable(bingo_client_startup_tests
             tests/ClientStartupTests.cpp
     )
+    target_link_libraries(bingo_client_startup_tests PRIVATE
+            bingo_server_core
+    )
     set_project_options(bingo_client_startup_tests)
     add_dependencies(bingo_client_startup_tests bingo_client)
     add_test(NAME ClientStartupTests

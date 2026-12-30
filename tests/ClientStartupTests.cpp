@@ -1,13 +1,20 @@
 // Runs the real client on a pseudo-terminal and types bad input at its
 // start-up prompts.
+#include "bingo/server/TcpServer.h"
+
+#include <boost/asio.hpp>
+
 #include <cerrno>
 #include <chrono>
 #include <csignal>
 #include <cstdlib>
 #include <fcntl.h>
+#include <filesystem>
 #include <iostream>
+#include <memory>
 #include <poll.h>
 #include <string>
+#include <thread>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -57,6 +64,20 @@ void type(const std::string& line) {
 int main(int argc, char* argv[]) {
     if (argc != 2) return 2;
 
+    // A typed address always uses the default port, so the last step needs a
+    // server on 4000. The client also saves a token, so give it its own HOME.
+    boost::asio::io_context io;
+    std::unique_ptr<bingo::server::TcpServer> server;
+    try {
+        server = std::make_unique<bingo::server::TcpServer>(io, 4000);
+    }
+    catch (const std::exception&) {
+        std::cout << "Port 4000 is busy; not testing a later connection\n";
+    }
+    char home[] = "/tmp/bingo-startup-XXXXXX";
+    if (mkdtemp(home) == nullptr) fail("Cannot create a temporary HOME");
+    setenv("HOME", home, 1);
+
     master = posix_openpt(O_RDWR | O_NOCTTY);
     if (master == -1 || grantpt(master) != 0 || unlockpt(master) != 0) {
         fail("Cannot open a pseudo-terminal");
@@ -90,6 +111,18 @@ int main(int argc, char* argv[]) {
     expect("Could not connect");
     expect("press Enter to search the network");
 
+    // The corrected address must be the connection the menus go on to use.
+    if (server) {
+        std::thread worker([&server] { server->run(); });
+        type("127.0.0.1\n");
+        expect("Enter your choice: ");
+        type("1\n");
+        expect("Room ID: ");
+        server->stop();
+        worker.join();
+    }
+
+    std::filesystem::remove_all(home);
     kill(child, SIGKILL);
     waitpid(child, nullptr, 0);
     return 0;
