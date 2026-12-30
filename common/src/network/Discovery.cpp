@@ -1,6 +1,7 @@
 #include "bingo/network/Discovery.h"
 #include "bingo/network/Port.h"
 
+#include <functional>
 #include <string_view>
 
 namespace bingo::network {
@@ -75,19 +76,32 @@ std::optional<ServerAddress> discoverServer(
     udp::endpoint sender;
     char buffer[32]{};
 
-    socket.async_receive_from(
-        boost::asio::buffer(buffer),
-        sender,
-        [&](const boost::system::error_code& receiveError, std::size_t size) {
-            const std::string_view text(buffer, size);
-            std::uint16_t port = 0;
+    // Anything can send to this port, so keep listening until a valid reply
+    // arrives or the time runs out.
+    std::function<void()> receive = [&] {
+        socket.async_receive_from(
+            boost::asio::buffer(buffer),
+            sender,
+            [&](const boost::system::error_code& receiveError,
+                std::size_t size) {
+                if (receiveError == boost::asio::error::operation_aborted) {
+                    return;
+                }
 
-            if (!receiveError && text.starts_with(REPLY_PREFIX) &&
-                parsePort(text.substr(REPLY_PREFIX.size()), port)) {
-                found = ServerAddress{sender.address().to_string(), port};
+                const std::string_view text(buffer, size);
+                std::uint16_t port = 0;
+
+                if (!receiveError && text.starts_with(REPLY_PREFIX) &&
+                    parsePort(text.substr(REPLY_PREFIX.size()), port)) {
+                    found = ServerAddress{sender.address().to_string(), port};
+                    return;
+                }
+
+                receive();
             }
-        }
-    );
+        );
+    };
+    receive();
 
     ioContext.run_for(timeout);
     return found;

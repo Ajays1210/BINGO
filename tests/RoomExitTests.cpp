@@ -175,6 +175,30 @@ void testDiscovery() {
             "discovery must return the server's address and port");
 }
 
+// A stray datagram must not end the search before the real reply arrives.
+void testDiscoveryIgnoresStrayReplies() {
+    using boost::asio::ip::udp;
+    boost::asio::io_context io;
+    udp::socket fake(io, udp::endpoint(udp::v4(), 0));
+    std::thread thread([&fake] {
+        char request[32]{};
+        udp::endpoint client;
+        fake.receive_from(boost::asio::buffer(request), client);
+        for (const std::string& reply :
+             {std::string("noise"), std::string("BINGO_SERVER 0"),
+              std::string("BINGO_SERVER 4321")}) {
+            fake.send_to(boost::asio::buffer(reply), client);
+        }
+    });
+
+    const auto found = bingo::network::discoverServer(
+        std::chrono::seconds(2), "127.0.0.1", fake.local_endpoint().port());
+
+    thread.join();
+    require(found && found->port == 4321,
+            "discovery must keep listening after an invalid reply");
+}
+
 void testSendTimeout(boost::asio::io_context&) {
     using boost::asio::ip::tcp;
 
@@ -284,6 +308,7 @@ int main() {
         testTimers();
         testWaitingHostStays();
         testDiscovery();
+        testDiscoveryIgnoresStrayReplies();
         testSendTimeout(io);
         std::cout << "Room exit and send timeout tests passed.\n";
     }
