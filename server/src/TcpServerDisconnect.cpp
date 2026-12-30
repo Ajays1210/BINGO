@@ -106,6 +106,13 @@ void TcpServer::cleanupClient(
         if (retainedForReconnect) {
             const LockedRoom room = lockRoomOf(playerId);
             if (room.id != 0) {
+                // A vote from before the drop must not start a new game
+                // while this player is away.
+                {
+                    std::lock_guard<std::mutex> lock(roomMembershipMutex);
+                    room.state->rematchVotes.erase(playerId);
+                }
+
                 for (const auto& other : room.state->getPlayers()) {
                     if (other.playerId == 0 || other.playerId == playerId) continue;
                     bingo::protocol::Message notice;

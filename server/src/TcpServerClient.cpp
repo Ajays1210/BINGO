@@ -12,6 +12,7 @@
 #include <sstream>
 #include <iomanip>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <string>
 
@@ -356,6 +357,27 @@ void TcpServer::restoreResumedSession(std::uint64_t playerId) {
                 game.isTie(), game.getWinnerId(), room.id, true
             }.toJson();
             sendToPlayer(playerId, over);
+
+            // The opponent may have asked while this player was away.
+            std::optional<bingo::protocol::PlayerIdentity> requester;
+            {
+                std::lock_guard<std::mutex> lock(roomMembershipMutex);
+                for (const auto& other : room.state->getPlayers()) {
+                    if (other.playerId != playerId &&
+                        room.state->rematchVotes.count(other.playerId) != 0) {
+                        requester = {other.playerId, other.playerName};
+                    }
+                }
+            }
+            if (requester) {
+                bingo::protocol::Message rematch;
+                rematch.type = bingo::protocol::MessageType::REMATCH;
+                rematch.payload = bingo::protocol::RematchNotification{
+                    "waiting", std::nullopt, room.id,
+                    requester->playerId, requester->playerName
+                }.toJson();
+                sendToPlayer(playerId, rematch);
+            }
         }
     }
 

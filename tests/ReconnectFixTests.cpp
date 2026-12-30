@@ -86,9 +86,79 @@ void testTokenOfLiveSession() {
     createRoom(a, 3);
 }
 
+// Calls numbers in order, alternating turns, until someone wins.
+void finishGame(TcpConnection& a, TcpConnection& b) {
+    for (int number = 1; number <= 25; ++number) {
+        const bool aliceTurn = number % 2 == 1;
+        auto& mover = aliceTurn ? a : b;
+        auto& other = aliceTurn ? b : a;
+        auto move = request(MessageType::MAKE_MOVE, 100 + number);
+        move.payload = {{"number", number}};
+        mover.sendMessage(move);
+        receive(mover, MessageType::MOVE_RESULT, "move accepted");
+        const auto state = receive(mover, MessageType::GAME_STATE, "mover state");
+        receive(other, MessageType::GAME_STATE, "other state");
+        if (state.payload.at("game_over").get<bool>()) {
+            receive(mover, MessageType::GAME_OVER, "mover game over");
+            receive(other, MessageType::GAME_OVER, "other game over");
+            return;
+        }
+    }
+    require(false, "Game did not finish");
+}
+
+// A rematch must not start while a player is away, even if that player had
+// already voted before dropping.
+void testNoRematchWhileOpponentAbsent() {
+    RunningServer server;
+    boost::asio::io_context io;
+    TcpConnection a(io), b(io), a2(io);
+    a.connect("127.0.0.1", server.port());
+    b.connect("127.0.0.1", server.port());
+    const auto first = connectWith(a, "alice", "", 1);
+    connectWith(b, "bob", "", 2);
+    const auto room = createRoom(a, 10);
+    joinRoom(b, room, 11);
+    startGame(a, b);
+    finishGame(a, b);
+
+    auto vote = request(MessageType::REMATCH, 200);
+    vote.payload = {{"room_id", room}};
+    a.sendMessage(vote);
+    receive(a, MessageType::REMATCH, "alice vote accepted");
+    receive(b, MessageType::REMATCH, "bob told of alice vote");
+    a.close();
+    receive(b, MessageType::PLAYER_CONNECTION_LOST, "b told a dropped");
+
+    vote.requestId = 201;
+    b.sendMessage(vote);
+    const auto waiting = receive(b, MessageType::REMATCH, "bob vote");
+    require(waiting.payload.at("status") == "waiting",
+            "Rematch started against an absent player");
+
+    a2.connect("127.0.0.1", server.port());
+    connectWith(a2, "alice",
+                first.payload.at("resume_token").get<std::string>(), 40);
+    receive(a2, MessageType::GAME_START, "restored start");
+    receive(a2, MessageType::GAME_STATE, "restored state");
+    receive(a2, MessageType::GAME_OVER, "restored game over");
+    receive(a2, MessageType::REMATCH, "returning player told of the request");
+    // Nothing but the reconnect notice: no new game was started meanwhile.
+    receive(b, MessageType::PLAYER_RECONNECTED, "b told a is back");
+
+    vote.requestId = 202;
+    a2.sendMessage(vote);
+    const auto started = receive(a2, MessageType::REMATCH, "alice votes again");
+    require(started.payload.at("status") == "started",
+            "Rematch did not start once both players agreed");
+    receive(a2, MessageType::GAME_START, "alice new game");
+    receive(b, MessageType::GAME_START, "bob new game");
+}
+
 } // namespace
 
 int main() try {
+    testNoRematchWhileOpponentAbsent();
     testResumedGameState();
     testTokenOfLiveSession();
     std::cout << "Reconnect fix tests passed.\n";
