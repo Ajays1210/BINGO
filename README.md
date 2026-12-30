@@ -229,6 +229,7 @@ The discovery service uses UDP port **4001**. The server machine's firewall must
 - The server validates moves and maintains the official game state.
 - Completed horizontal rows, vertical columns, and both diagonals count as Bingo lines.
 - A player wins after completing five lines, spelling B-I-N-G-O.
+- One called number can complete lines on both boards. If both players reach five lines on the same call, the game is a tie, whoever called it.
 - Players can request a rematch after a game ends.
 - Players can leave a room and return to the room menu without disconnecting.
 
