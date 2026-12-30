@@ -23,7 +23,7 @@ for futures to server event-loop handlers.
 `Lobby` is deliberately not internally thread-safe. The server owns its
 synchronization.
 
-Each `RoomState` has two synchronization layers:
+Each `Room` has two synchronization layers:
 
 - `RoomState::mutex` serializes operations and the order in which room
   lifecycle notifications are prepared.

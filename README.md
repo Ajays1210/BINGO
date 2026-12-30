@@ -29,6 +29,7 @@ BINGO uses a client-server architecture to let two players play together over a 
 - Colored marking of selected numbers.
 - Rematch support.
 - Player disconnect detection and room cleanup.
+- Reconnection to a room or game within 60 seconds of a dropped connection ([details](docs/configuration-and-logging.md#reconnecting-to-a-previous-session)).
 - Configurable server port.
 - Connection and message validation.
 - Protocol, integration, multiplayer, and concurrency-focused tests.
@@ -301,7 +302,7 @@ The server lock order, room lifecycle synchronization, session locking, shutdown
 
 ## Testing
 
-The project contains **26 automated CTest suites**.
+The project contains **29 automated CTest suites** on Linux and 27 on Windows, where the two terminal-driven suites are not built.
 
 Run all tests after building:
 
@@ -316,11 +317,10 @@ ctest --test-dir build --output-on-failure
 | ProtocolTests | Message serialization and validation |
 | PayloadTests | Typed protocol payload parsing and validation |
 | FrameTests | TCP frame encoding validation |
-| TcpConnectionTests | Production TCP frame parsing, including partial and multiple frames and invalid lengths |
+| TcpConnectionTests | TCP connection behaviour and frame parsing, including partial and multiple frames and invalid lengths |
 | LobbyTests | Room create, join, ready and leave rules |
 | RoomExitTests | Leaving rooms and room lifecycle |
 | GameTests | Bingo game logic |
-| TcpConnectionTests | TCP connection behavior |
 | ServerIntegrationTests | Real client-server integration |
 | ServerShutdownEdgeCaseTests | Server shutdown and lifecycle edge cases |
 | HandshakeValidationTests | Initial handshake validation |
@@ -340,6 +340,9 @@ ctest --test-dir build --output-on-failure
 | ServerReliabilityTests | Connection capacity, idle cleanup, and timeout configuration |
 | ServerConfigTests | Server configuration defaults and validation |
 | LoggerTests | Timestamped, leveled, thread-safe logging |
+| ReconnectFixTests | Resumed sessions, closed rooms and rematches around reconnection |
+| TerminalInputTests | Linux terminal line editing (Linux only) |
+| ClientStartupTests | Client start-up prompts and bad input (Linux only) |
 
 The suites include unit tests, TCP integration tests, automated multiplayer scenarios, protocol edge cases, concurrency scenarios, and disconnect handling.
 
@@ -363,11 +366,11 @@ It contains five jobs:
 
 | Job | Purpose |
 |---|---|
-| Linux Build and Tests | Standard Linux build and all 26 tests |
+| Linux Build and Tests | Standard Linux build and all tests |
 | Static Analysis (clang-tidy) | C++ static analysis |
 | Linux Address and Undefined Behavior Sanitizers | ASan and UBSan testing |
 | Linux ThreadSanitizer | Thread and concurrency error detection |
-| Windows Build and Tests | Standard Windows build and all 26 tests |
+| Windows Build and Tests | Standard Windows build and all tests |
 
 View workflow results: [GitHub Actions — BINGO CI](https://github.com/Ajays1210/BINGO/actions).
 
