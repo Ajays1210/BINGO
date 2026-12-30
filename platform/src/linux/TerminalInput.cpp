@@ -63,6 +63,50 @@ void discardPendingInput() {
     tcflush(STDIN_FILENO, TCIFLUSH);
 }
 
+// Arrow, function and editing keys arrive as escape sequences. Track them so
+// that their printable bytes are not typed into the line.
+enum class Escape { NONE, STARTED, CONTROL, SINGLE };
+
+// Returns true when the byte belongs to an escape sequence.
+bool consumeEscape(Escape& escape, char character) {
+    if (character == '\x1b') {
+        escape = Escape::STARTED;
+        return true;
+    }
+
+    // A control character such as Enter ends any unfinished sequence.
+    if (static_cast<unsigned char>(character) < 32) {
+        escape = Escape::NONE;
+        return false;
+    }
+
+    switch (escape) {
+    case Escape::NONE:
+        return false;
+    case Escape::STARTED:
+        if (character == '[') {
+            escape = Escape::CONTROL;
+            return true;
+        }
+        if (character == 'O') {
+            escape = Escape::SINGLE;
+            return true;
+        }
+        escape = Escape::NONE;
+        return false;
+    case Escape::CONTROL:
+        if (character >= '@' && character <= '~') {
+            escape = Escape::NONE;
+        }
+        return true;
+    case Escape::SINGLE:
+        escape = Escape::NONE;
+        return true;
+    }
+
+    return false;
+}
+
 }
 
 std::mutex& TerminalInput::outputMutex() {
@@ -81,6 +125,7 @@ std::optional<std::string> TerminalInput::readLine(
     std::string input;
     bool promptDisplayed = false;
     InputState previousState = InputState::DISABLED;
+    Escape escape = Escape::NONE;
 
     discardPendingInput();
 
@@ -111,6 +156,7 @@ std::optional<std::string> TerminalInput::readLine(
 
         if (state == InputState::DISABLED) {
             input.clear();
+            escape = Escape::NONE;
             promptDisplayed = false;
         }
         else if (state == InputState::ENABLED) {
@@ -145,6 +191,9 @@ std::optional<std::string> TerminalInput::readLine(
         }
 
         if (result == 0) {
+            // The bytes of a sequence arrive together, so a pause means the
+            // Escape key was pressed on its own.
+            escape = Escape::NONE;
             continue;
         }
 
@@ -189,6 +238,10 @@ std::optional<std::string> TerminalInput::readLine(
             input.clear();
             promptDisplayed = false;
             previousState = InputState::DISABLED;
+            continue;
+        }
+
+        if (consumeEscape(escape, character)) {
             continue;
         }
 

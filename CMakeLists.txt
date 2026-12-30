@@ -312,6 +312,25 @@ target_link_libraries(bingo_client_notification_tests PRIVATE
         Threads::Threads
 )
 
+# Linux terminal input tests
+if(UNIX)
+    add_executable(bingo_terminal_input_tests
+            tests/TerminalInputTests.cpp
+            platform/src/linux/TerminalInput.cpp
+    )
+    target_include_directories(bingo_terminal_input_tests PRIVATE
+            platform/include
+    )
+    target_link_libraries(bingo_terminal_input_tests PRIVATE
+            Threads::Threads
+    )
+    set_project_options(bingo_terminal_input_tests)
+    add_test(NAME TerminalInputTests
+            COMMAND bingo_terminal_input_tests
+    )
+    set_tests_properties(TerminalInputTests PROPERTIES TIMEOUT 30)
+endif()
+
 # Leave-room and send timeout tests
 add_executable(bingo_room_exit_tests
         tests/RoomExitTests.cpp
