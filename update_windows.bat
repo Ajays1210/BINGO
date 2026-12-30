@@ -62,14 +62,15 @@ echo.
 echo Checking CMake availability...
 
 where cmake >nul 2>&1
+if not errorlevel 1 goto :cmake_search_done
 
-if errorlevel 1 (
-    set "CLION_CMAKE_BIN=E:\Applications\JetBrains\CLion\bin\cmake\win\x64\bin"
-    if exist "%CLION_CMAKE_BIN%\cmake.exe" (
-        set "PATH=%CLION_CMAKE_BIN%;%PATH%"
-    )
-)
+rem Fall back to CLion's bundled CMake. Set CLION_CMAKE_BIN to use another one.
+rem Keep these lines outside parentheses: cmd expands %VAR% for a whole
+rem block before running it, so a value set inside would be seen as empty.
+if not defined CLION_CMAKE_BIN set "CLION_CMAKE_BIN=E:\Applications\JetBrains\CLion\bin\cmake\win\x64\bin"
+if exist "%CLION_CMAKE_BIN%\cmake.exe" set "PATH=%CLION_CMAKE_BIN%;%PATH%"
 
+:cmake_search_done
 where cmake >nul 2>&1
 if errorlevel 1 (
     echo ERROR: CMake was not found.
