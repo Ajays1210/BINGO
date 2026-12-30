@@ -481,14 +481,13 @@ private:
                     if (!notification) {
                         throw std::runtime_error("Invalid PLAYER_CONNECTION_LOST payload");
                     }
-                    std::lock_guard<std::mutex> outputLock(
-                        bingo::platform::TerminalInput::outputMutex()
-                    );
-                    std::cout << "\nOpponent temporarily disconnected. "
-                                 "The game is paused while they reconnect.\n";
-                    if (notification->message) {
-                        std::cout << *notification->message << '\n';
+                    {
+                        std::lock_guard<std::mutex> lock(messageQueue.mutex);
+                        messageQueue.terminalNotifications.push_back(
+                            messageQueue.connectionNotice(
+                                notification->playerName.value_or("Your opponent"), false));
                     }
+                    messageQueue.condition.notify_all();
                 }
 
                 else if (message.type ==
@@ -500,11 +499,13 @@ private:
                     if (!notification) {
                         throw std::runtime_error("Invalid PLAYER_RECONNECTED payload");
                     }
-                    std::lock_guard<std::mutex> outputLock(
-                        bingo::platform::TerminalInput::outputMutex()
-                    );
-                    std::cout << "\nOpponent " << notification->playerName
-                              << " reconnected. The game has resumed.\n";
+                    {
+                        std::lock_guard<std::mutex> lock(messageQueue.mutex);
+                        messageQueue.terminalNotifications.push_back(
+                            messageQueue.connectionNotice(
+                                notification->playerName, true));
+                    }
+                    messageQueue.condition.notify_all();
                 }
 
                 else if (message.type ==

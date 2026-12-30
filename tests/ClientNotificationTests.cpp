@@ -102,6 +102,17 @@ int main() try {
     require(lifecycle.beginRematch() && !lifecycle.isGameStarted(),
             "Rematch did not reset a finished game");
 
+    // Connection notices mention a game only while one is being played.
+    lifecycle.setPhase(ClientPhase::InRoom);
+    require(lifecycle.connectionNotice("Bob", false).find("game") ==
+                std::string::npos &&
+                lifecycle.connectionNotice("Bob", true) == "Bob reconnected.",
+            "A lobby notice mentions a game");
+    lifecycle.setPhase(ClientPhase::Playing);
+    require(lifecycle.connectionNotice("Bob", false) ==
+                "Bob lost connection. The game is paused while they reconnect.",
+            "Wrong notice during a game");
+
     lifecycle.stop();
     require(lifecycle.isStopped(),
             "Client stop did not enter the stopped state");

@@ -150,6 +150,21 @@ struct ClientMessageQueue {
         return true;
     }
 
+    // One line about the opponent's connection, worded for where the player
+    // is now. Call with mutex held.
+    std::string connectionNotice(
+        const std::string& name, bool reconnected
+    ) const {
+        const bool playing = isGameStarted() && !isGameOver();
+        if (reconnected) {
+            return name + (playing ? " reconnected. The game has resumed."
+                                   : " reconnected.");
+        }
+        return name + (playing
+            ? " lost connection. The game is paused while they reconnect."
+            : " lost connection. Waiting for them to reconnect.");
+    }
+
     // A disconnected opponent ends the room as well as the game.
     void acknowledgeOpponentDisconnect() {
         resetGame();
