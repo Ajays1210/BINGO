@@ -227,6 +227,34 @@ bool testGameStatePayload() {
            parsed->numberHistory.size() == 3;
 }
 
+// One call can complete several lines at once, so the count is not capped at
+// the five needed to win.
+bool testGameStateAcceptsMoreThanFiveLines() {
+    const auto payloadWithLines = [](int lines) {
+        return nlohmann::json{
+            {"caller_player_id", 1},
+            {"called_number", 12},
+            {"next_player_id", 2},
+            {"completed_lines", lines},
+            {"game_over", true},
+            {"board", {{1, 2, 3, 4, 5},
+                       {6, 7, 8, 9, 10},
+                       {11, 12, 13, 14, 15},
+                       {16, 17, 18, 19, 20},
+                       {21, 22, 23, 24, 25}}},
+            {"number_history", {12}}
+        };
+    };
+    using bingo::protocol::GameStateNotification;
+
+    const auto parsed =
+        GameStateNotification::fromJson(payloadWithLines(12));
+
+    return parsed && parsed->completedLines == 12 &&
+           GameStateNotification::fromJson(payloadWithLines(6)) &&
+           !GameStateNotification::fromJson(payloadWithLines(13));
+}
+
 bool testGameOverPayloadRejectsWinnerOnTie() {
     return !bingo::protocol::GameOverNotification::fromJson({
         {"tie", true},
@@ -324,6 +352,8 @@ int main() {
     const std::vector<
         std::pair<std::string, std::function<bool()>>
     > tests = {
+        {"GAME_STATE accepts more than five completed lines",
+         testGameStateAcceptsMoreThanFiveLines},
         {"CONNECT request round trip", testConnectRequestRoundTrip},
         {"CONNECT request rejects invalid name type",
          testConnectRequestRejectsInvalidNameType},

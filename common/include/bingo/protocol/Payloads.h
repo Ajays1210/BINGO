@@ -698,6 +698,9 @@ struct TurnSkippedNotification {
 };
 
 struct GameStateNotification {
+    // Every row, column and both diagonals. One call can complete several.
+    static constexpr std::uint64_t MAX_COMPLETED_LINES = 12;
+
     std::uint64_t callerPlayerId = 0;
     int calledNumber = 0;
     std::uint64_t nextPlayerId = 0;
@@ -722,7 +725,8 @@ struct GameStateNotification {
             : std::nullopt;
 
         if (!caller || *caller == 0 || !called || *called < 1 || *called > 25 ||
-            !next || *next == 0 || !lines || *lines > 5 || !board ||
+            !next || *next == 0 || !lines ||
+            *lines > MAX_COMPLETED_LINES || !board ||
             !payload.contains("game_over") ||
             !payload.at("game_over").is_boolean() ||
             !payload.contains("number_history") ||

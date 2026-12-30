@@ -5,6 +5,7 @@
 
 #include <boost/asio.hpp>
 
+#include <algorithm>
 #include <iostream>
 #include <stdexcept>
 #include <utility>
@@ -362,7 +363,7 @@ private:
 
                         std::cout
                             << "Your completed lines: "
-                            << completedLines << " / 5\n";
+                            << std::min<std::size_t>(completedLines, 5) << " / 5\n";
 
                         displayBoard(
                             gameState->boardJson(),
