@@ -82,11 +82,21 @@ RematchWorkflowResult runRematchWorkflow(ClientSession& session) {
 
             // Reset game state before requesting a rematch.
             {
-                std::lock_guard<std::mutex> lock(
-                    messageQueue.mutex
-                );
+                std::lock_guard<std::mutex> lock(messageQueue.mutex);
 
-                messageQueue.resetGame();
+                if (!messageQueue.beginRematch()) {
+                    if (messageQueue.isStopped()) {
+                        running = false;
+                        return RematchWorkflowResult::ConnectionStopped;
+                    }
+
+                    messageQueue.acknowledgeOpponentDisconnect();
+                    inRoom = false;
+                    currentRoomId = 0;
+                    std::cout
+                        << "\nOpponent left. Returning to the room menu.\n";
+                    return RematchWorkflowResult::ReturnToRoom;
+                }
             }
 
             // Send REMATCH request to the server.
@@ -141,8 +151,29 @@ RematchWorkflowResult runRematchWorkflow(ClientSession& session) {
                                     : "Invalid error response")
                           << '\n';
 
-                running = false;
-                return RematchWorkflowResult::Exit;
+                {
+                    std::lock_guard<std::mutex> lock(messageQueue.mutex);
+
+                    if (messageQueue.isStopped()) {
+                        running = false;
+                        return RematchWorkflowResult::ConnectionStopped;
+                    }
+                }
+
+                // The server may still hold the room, so leave it first.
+                bingo::protocol::Message leave;
+                leave.type = bingo::protocol::MessageType::LEAVE_ROOM;
+                leave.requestId = requestId++;
+                sendAsyncAndWait(connection, leave);
+                (void)waitForResponse(messageQueue, leave.requestId);
+
+                {
+                    std::lock_guard<std::mutex> lock(messageQueue.mutex);
+                    messageQueue.acknowledgeOpponentDisconnect();
+                }
+                inRoom = false;
+                currentRoomId = 0;
+                return RematchWorkflowResult::ReturnToRoom;
             }
 
             if (rematchResponse.type !=

@@ -302,7 +302,7 @@ The server lock order, room lifecycle synchronization, session locking, shutdown
 
 ## Testing
 
-The project contains **29 automated CTest suites** on Linux and 27 on Windows, where the two terminal-driven suites are not built.
+The project contains **30 automated CTest suites** on Linux and 27 on Windows, where the three terminal-driven suites are not built.
 
 Run all tests after building:
 
@@ -343,6 +343,7 @@ ctest --test-dir build --output-on-failure
 | ReconnectFixTests | Resumed sessions, closed rooms and rematches around reconnection |
 | TerminalInputTests | Linux terminal line editing (Linux only) |
 | ClientStartupTests | Client start-up prompts and bad input (Linux only) |
+| RematchWorkflowTests | Refused rematch in the client menu (Linux only) |
 
 The suites include unit tests, TCP integration tests, automated multiplayer scenarios, protocol edge cases, concurrency scenarios, and disconnect handling.
 

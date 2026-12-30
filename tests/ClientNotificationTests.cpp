@@ -94,9 +94,19 @@ int main() try {
                 !lifecycle.isGameStarted(),
             "Opponent disconnect acknowledgement did not reset the room");
 
+    // Choosing "rematch" must not erase a departure that has just arrived.
+    lifecycle.setPhase(ClientPhase::OpponentDisconnected);
+    require(!lifecycle.beginRematch() && lifecycle.isOpponentDisconnected(),
+            "Rematch overwrote the opponent's departure");
+    lifecycle.setPhase(ClientPhase::GameOver);
+    require(lifecycle.beginRematch() && !lifecycle.isGameStarted(),
+            "Rematch did not reset a finished game");
+
     lifecycle.stop();
     require(lifecycle.isStopped(),
             "Client stop did not enter the stopped state");
+    require(!lifecycle.beginRematch() && lifecycle.isStopped(),
+            "Rematch overwrote the stopped state");
 
     ClientMessageQueue queue;
     std::ostringstream captured;

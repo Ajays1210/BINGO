@@ -140,6 +140,16 @@ struct ClientMessageQueue {
         inputError.clear();
     }
 
+    // Resets for a rematch unless the opponent has left or the connection has
+    // stopped, which a plain reset would overwrite. Call with mutex held.
+    bool beginRematch() {
+        if (isOpponentDisconnected() || isStopped()) {
+            return false;
+        }
+        resetGame();
+        return true;
+    }
+
     // A disconnected opponent ends the room as well as the game.
     void acknowledgeOpponentDisconnect() {
         resetGame();

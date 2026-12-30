@@ -344,6 +344,30 @@ if(UNIX)
     set_tests_properties(ClientStartupTests PROPERTIES TIMEOUT 60)
 endif()
 
+# Rematch menu test (uses a pseudo-terminal)
+if(UNIX)
+    add_executable(bingo_rematch_workflow_tests
+            tests/RematchWorkflowTests.cpp
+            apps/client/ClientRematchWorkflow.cpp
+            apps/client/ClientInput.cpp
+            apps/client/ClientRequests.cpp
+            platform/src/linux/TerminalInput.cpp
+    )
+    target_include_directories(bingo_rematch_workflow_tests PRIVATE
+            apps/client
+            platform/include
+    )
+    target_link_libraries(bingo_rematch_workflow_tests PRIVATE
+            bingo_network
+            Threads::Threads
+    )
+    set_project_options(bingo_rematch_workflow_tests)
+    add_test(NAME RematchWorkflowTests
+            COMMAND bingo_rematch_workflow_tests
+    )
+    set_tests_properties(RematchWorkflowTests PROPERTIES TIMEOUT 30)
+endif()
+
 # Leave-room and send timeout tests
 add_executable(bingo_room_exit_tests
         tests/RoomExitTests.cpp
