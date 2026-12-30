@@ -234,6 +234,7 @@ void TcpServer::expireDisconnectedPlayers() {
                 players.erase(playerId);
                 playerContexts.erase(playerId);
                 disconnectedPlayers.erase(playerId);
+                missedRoomClosures.erase(playerId);
             }
         }
 

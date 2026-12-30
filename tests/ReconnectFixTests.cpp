@@ -86,6 +86,39 @@ void testTokenOfLiveSession() {
     createRoom(a, 3);
 }
 
+// A player whose room closed while they were offline is told why, and is not
+// told that a session was restored.
+void testRoomClosedWhileOffline() {
+    RunningServer server;
+    boost::asio::io_context io;
+    TcpConnection a(io), b(io), a2(io);
+    a.connect("127.0.0.1", server.port());
+    b.connect("127.0.0.1", server.port());
+    const auto first = connectWith(a, "alice", "", 1);
+    connectWith(b, "bob", "", 2);
+    const auto room = createRoom(a, 10);
+    joinRoom(b, room, 11);
+    startGame(a, b);
+
+    a.close();
+    receive(b, MessageType::PLAYER_CONNECTION_LOST, "b told a dropped");
+    b.sendMessage(request(MessageType::LEAVE_ROOM, 20));
+    receiveRequest(b, MessageType::ROOM_LEFT, 20, "bob leaves");
+
+    a2.connect("127.0.0.1", server.port());
+    const auto back = connectWith(
+        a2, "alice", first.payload.at("resume_token").get<std::string>(), 30);
+    require(back.payload.at("player_id") == first.payload.at("player_id"),
+            "Resume lost the player ID");
+    require(!back.payload.value("resumed", false),
+            "Server claimed to restore a closed room");
+    const auto closed = receive(a2, MessageType::PLAYER_DISCONNECTED,
+                                "told the room closed");
+    require(closed.payload.at("room_id").get<std::uint64_t>() == room,
+            "Closure names the wrong room");
+    createRoom(a2, 31);
+}
+
 // Calls numbers in order, alternating turns, until someone wins.
 void finishGame(TcpConnection& a, TcpConnection& b) {
     for (int number = 1; number <= 25; ++number) {
@@ -158,6 +191,7 @@ void testNoRematchWhileOpponentAbsent() {
 } // namespace
 
 int main() try {
+    testRoomClosedWhileOffline();
     testNoRematchWhileOpponentAbsent();
     testResumedGameState();
     testTokenOfLiveSession();

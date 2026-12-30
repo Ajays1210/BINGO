@@ -230,6 +230,9 @@ void TcpServer::handleConnect(
         ", connected_players=", connectedPlayers
     );
 
+    // Only claim a restore when there is a room or game to send.
+    const bool restored = resumed && lockRoomOf(playerId).id != 0;
+
     bingo::protocol::Message response;
     response.type = bingo::protocol::MessageType::CONNECTED;
     response.requestId = request.requestId;
@@ -237,11 +240,11 @@ void TcpServer::handleConnect(
         playerId,
         playerName,
         "success",
-        resumed ? "Reconnected to your previous BINGO session"
+        restored ? "Reconnected to your previous BINGO session"
                 : "Connected to BINGO Server",
         resumeToken.empty() ? std::nullopt
                             : std::optional<std::string>(resumeToken),
-        resumed
+        restored
     }.toJson();
 
     context->connection->asyncSendMessage(
@@ -292,6 +295,17 @@ void TcpServer::closeClient(
 }
 
 void TcpServer::restoreResumedSession(std::uint64_t playerId) {
+    std::optional<bingo::protocol::Message> closure;
+    {
+        std::lock_guard<std::mutex> lock(playersMutex);
+        const auto it = missedRoomClosures.find(playerId);
+        if (it != missedRoomClosures.end()) {
+            closure = std::move(it->second);
+            missedRoomClosures.erase(it);
+        }
+    }
+    if (closure) sendToPlayer(playerId, *closure);
+
     const LockedRoom room = lockRoomOf(playerId);
     if (room.id == 0) return;
 

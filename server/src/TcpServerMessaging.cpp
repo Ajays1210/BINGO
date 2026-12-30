@@ -21,6 +21,12 @@ bool TcpServer::sendToPlayer(
         std::lock_guard<std::mutex> lock(playersMutex);
         const auto it = clientSessions.find(playerId);
         if (it == clientSessions.end() || stopping.load()) {
+            if (!stopping.load() &&
+                message.type ==
+                    bingo::protocol::MessageType::PLAYER_DISCONNECTED &&
+                disconnectedPlayers.count(playerId) != 0) {
+                missedRoomClosures.insert_or_assign(playerId, message);
+            }
             return false;
         }
         session = it->second;

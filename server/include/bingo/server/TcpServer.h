@@ -136,6 +136,9 @@ namespace bingo::server {
 
         std::unordered_map<std::uint64_t, std::string> players;
         std::unordered_set<std::uint64_t> disconnectedPlayers;
+        // Room closures that happened while the player was offline.
+        std::unordered_map<std::uint64_t, bingo::protocol::Message>
+            missedRoomClosures;
 
         struct DisconnectedPlayer {
             std::uint64_t playerId = 0;
