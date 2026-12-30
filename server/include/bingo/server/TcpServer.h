@@ -52,6 +52,9 @@ namespace bingo::server {
         boost::asio::io_context& ioContext;
         boost::asio::ip::tcp::acceptor acceptor;
         boost::asio::steady_timer maintenanceTimer;
+        boost::asio::steady_timer acceptRetryTimer;
+        // Zero while accepting works; grows while it keeps failing.
+        std::chrono::milliseconds acceptRetryDelay{0};
 
         // Allocated with fetch_add so concurrent CONNECT handshakes get
         // distinct IDs without a registry lock.

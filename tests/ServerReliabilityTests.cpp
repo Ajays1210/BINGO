@@ -15,6 +15,12 @@
 #include <thread>
 #include <vector>
 
+#ifdef __linux__
+#include <sstream>
+#include <sys/resource.h>
+#include <unistd.h>
+#endif
+
 namespace {
 
 using TestConnection = ::TestTcpConnection;
@@ -332,6 +338,67 @@ void runReconnectGraceExpiryTest() {
         throw;
     }
 }
+#ifdef __linux__
+// Running out of file descriptors must not turn the accept loop into a busy
+// loop, and accepting must recover once descriptors are free again.
+void runAcceptBackoffTest() {
+    std::ostringstream errors;
+    auto* const original = std::cerr.rdbuf(errors.rdbuf());
+    rlimit limit{};
+    require(getrlimit(RLIMIT_NOFILE, &limit) == 0, "getrlimit failed");
+    bool served = false;
+    {
+        boost::asio::io_context serverIo;
+        bingo::server::TcpServer server(serverIo, 0);
+        std::thread worker([&] { server.run(); });
+
+        boost::asio::io_context clientIo;
+        boost::asio::ip::tcp::socket pending(clientIo);
+        pending.open(boost::asio::ip::tcp::v4());
+        std::this_thread::sleep_for(50ms);
+
+        const int lowestFree = dup(0);
+        close(lowestFree);
+        rlimit exhausted = limit;
+        exhausted.rlim_cur = static_cast<rlim_t>(lowestFree);
+        setrlimit(RLIMIT_NOFILE, &exhausted);
+        boost::system::error_code ignored;
+        pending.connect(
+            {boost::asio::ip::address_v4::loopback(), server.getPort()},
+            ignored);
+        std::this_thread::sleep_for(500ms);
+        setrlimit(RLIMIT_NOFILE, &limit);
+
+        try {
+            TestConnection client(clientIo);
+            client.connect("127.0.0.1", server.getPort());
+            Message hello;
+            hello.type = MessageType::CONNECT;
+            hello.requestId = 1;
+            hello.payload = {{"player_name", "after"}};
+            client.sendMessage(hello);
+            served = client.receiveMessage(3s).type == MessageType::CONNECTED;
+        }
+        catch (const std::exception&) {
+        }
+        server.stop();
+        worker.join();
+    }
+    std::cerr.rdbuf(original);
+
+    std::size_t count = 0;
+    const std::string log = errors.str();
+    for (auto at = log.find("Accept error"); at != std::string::npos;
+         at = log.find("Accept error", at + 1)) {
+        ++count;
+    }
+    require(count >= 1, "Descriptor exhaustion was not reproduced");
+    require(count <= 3, "Accept loop spun: " + std::to_string(count) +
+                            " errors logged");
+    require(served, "Server did not resume accepting");
+}
+#endif
+
 } // namespace
 
 int main() {
@@ -350,6 +417,11 @@ int main() {
 
         runReconnectGraceExpiryTest();
         std::cout << "[PASS] Reconnect grace expiry and abandoned room cleanup\n";
+
+#ifdef __linux__
+        runAcceptBackoffTest();
+        std::cout << "[PASS] Accept backoff on descriptor exhaustion\n";
+#endif
 
         std::cout << "\nAll server reliability tests passed.\n";
         return 0;

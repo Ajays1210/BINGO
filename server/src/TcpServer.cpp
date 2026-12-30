@@ -3,6 +3,7 @@
 #include "bingo/logging/Logger.h"
 #include "bingo/network/TcpConnection.h"
 
+#include <algorithm>
 #include <mutex>
 #include <stdexcept>
 #include <utility>
@@ -39,7 +40,8 @@ TcpServer::TcpServer(
               config.tcpPort
           )
       ),
-      maintenanceTimer(context) {
+      maintenanceTimer(context),
+      acceptRetryTimer(context) {
     config.validate();
 }
 
@@ -95,6 +97,7 @@ void TcpServer::acceptNext() {
             }
 
             if (!error) {
+                acceptRetryDelay = std::chrono::milliseconds::zero();
                 std::shared_ptr<bingo::network::TcpConnection> connection;
 
                 try {
@@ -136,9 +139,29 @@ void TcpServer::acceptNext() {
                 }
             }
             else if (error != boost::asio::error::operation_aborted) {
-                bingo::logging::Logger::error(
-                    "Accept error: ", error.message()
+                // Errors such as running out of descriptors repeat at once,
+                // so wait before retrying and log only the first of a run.
+                if (acceptRetryDelay == std::chrono::milliseconds::zero()) {
+                    bingo::logging::Logger::error(
+                        "Accept error: ", error.message(),
+                        ". Retrying until it clears."
+                    );
+                    acceptRetryDelay = std::chrono::milliseconds(100);
+                }
+                else {
+                    acceptRetryDelay = std::min(
+                        acceptRetryDelay * 2, std::chrono::milliseconds(1000));
+                }
+
+                acceptRetryTimer.expires_after(acceptRetryDelay);
+                acceptRetryTimer.async_wait(
+                    [this](const boost::system::error_code& waitError) {
+                        if (!waitError) {
+                            acceptNext();
+                        }
+                    }
                 );
+                return;
             }
 
             acceptNext();
@@ -184,6 +207,7 @@ void TcpServer::stop() {
         acceptor.cancel(ignored);
         acceptor.close(ignored);
         maintenanceTimer.cancel();
+        acceptRetryTimer.cancel();
 
         std::vector<std::shared_ptr<bingo::network::TcpConnection>>
             connections;
