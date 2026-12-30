@@ -156,115 +156,132 @@ ConnectionStartResult ClientConnection::start(
 
     bingo::platform::TerminalInput terminalInput;
 
-    const auto playerNameInput = terminalInput.readLine(
-        "Enter your player name: ",
-        getStartupInputState,
-        {},
-        true
-    );
+    std::string playerName;
 
-    if (!playerNameInput.has_value()) {
-        return {false, 130, 0, {}, false};
-    }
-
-    const std::string playerName = *playerNameInput;
-
-    if (playerName.empty()) {
-        throw std::runtime_error("Player name cannot be empty");
-    }
-
-    if (playerName.size() >
-        bingo::protocol::Message::MAX_PLAYER_NAME_LENGTH) {
-        std::cerr << "Player name cannot exceed "
-                  << bingo::protocol::Message::MAX_PLAYER_NAME_LENGTH
-                  << " characters.\n";
-        return {false, 1, 0, {}, false};
-    }
-
-    std::cout << "\nConnecting to BINGO Server...\n";
-
-    std::string serverAddress;
-
-    if (argc >= 2) {
-        serverAddress = argv[1];
-    } else {
-        const auto serverAddressInput = terminalInput.readLine(
-            "\nEnter BINGO Server IP address "
-            "(press Enter to search the network): ",
+    while (true) {
+        const auto playerNameInput = terminalInput.readLine(
+            "Enter your player name: ",
             getStartupInputState,
             {},
             true
         );
 
-        if (!serverAddressInput.has_value()) {
+        if (!playerNameInput.has_value()) {
             return {false, 130, 0, {}, false};
         }
 
-        serverAddress = *serverAddressInput;
+        playerName = *playerNameInput;
 
-        if (serverAddress.empty()) {
-            std::cout << "Searching for a server...\n";
-
-            if (const auto found = bingo::network::discoverServer()) {
-                serverAddress = found->host;
-                port = found->port;
-            }
-            else {
-                std::cout << "None found. Trying this computer.\n";
-                serverAddress = "127.0.0.1";
-            }
+        if (playerName.empty()) {
+            std::cout << "Player name cannot be empty.\n";
+        }
+        else if (playerName.size() >
+                 bingo::protocol::Message::MAX_PLAYER_NAME_LENGTH) {
+            std::cout << "Player name cannot exceed "
+                      << bingo::protocol::Message::MAX_PLAYER_NAME_LENGTH
+                      << " characters.\n";
+        }
+        else {
+            break;
         }
     }
 
-    {
+    const auto isStopped = [&]() {
         std::lock_guard<std::mutex> lock(messages->mutex);
+        return messages->isStopped();
+    };
 
-        if (messages->isStopped()) {
-            return {false, 130, 0, {}, false};
-        }
-    }
+    const std::uint16_t requestedPort = port;
+    std::string serverAddress;
 
-    std::cout << "\nConnecting to BINGO Server at "
-              << serverAddress << ":" << port << "...\n";
+    // An address typed at the prompt can be corrected, so keep asking until
+    // one works. An address from the command line fails at once.
+    while (true) {
+        port = requestedPort;
 
-    auto connectPromise = std::make_shared<
-        std::promise<boost::system::error_code>>();
+        if (argc >= 2) {
+            serverAddress = argv[1];
+        } else {
+            const auto serverAddressInput = terminalInput.readLine(
+                "\nEnter BINGO Server IP address "
+                "(press Enter to search the network): ",
+                getStartupInputState,
+                {},
+                true
+            );
 
-    auto connectFuture = connectPromise->get_future();
-
-    tcpConnection->asyncConnect(
-        serverAddress,
-        port,
-        [connectPromise](const boost::system::error_code& error) {
-            connectPromise->set_value(error);
-        }
-    );
-
-    if (connectFuture.wait_for(std::chrono::seconds(15)) !=
-        std::future_status::ready) {
-        throw std::runtime_error("Timed out connecting to BINGO Server");
-    }
-
-    const auto connectError = connectFuture.get();
-
-    if (connectError) {
-        {
-            std::lock_guard<std::mutex> lock(messages->mutex);
-
-            if (messages->isStopped()) {
+            if (!serverAddressInput.has_value()) {
                 return {false, 130, 0, {}, false};
             }
+
+            serverAddress = *serverAddressInput;
+
+            if (serverAddress.empty()) {
+                std::cout << "Searching for a server...\n";
+
+                if (const auto found = bingo::network::discoverServer()) {
+                    serverAddress = found->host;
+                    port = found->port;
+                }
+                else {
+                    std::cout << "None found. Trying this computer.\n";
+                    serverAddress = "127.0.0.1";
+                }
+            }
         }
 
-        throw boost::system::system_error(connectError);
-    }
-
-    {
-        std::lock_guard<std::mutex> lock(messages->mutex);
-
-        if (messages->isStopped()) {
+        if (isStopped()) {
             return {false, 130, 0, {}, false};
         }
+
+        std::cout << "\nConnecting to BINGO Server at "
+                  << serverAddress << ":" << port << "...\n";
+
+        auto connectPromise = std::make_shared<
+            std::promise<boost::system::error_code>>();
+
+        auto connectFuture = connectPromise->get_future();
+
+        tcpConnection->asyncConnect(
+            serverAddress,
+            port,
+            [connectPromise](const boost::system::error_code& error) {
+                connectPromise->set_value(error);
+            }
+        );
+
+        boost::system::error_code connectError =
+            boost::asio::error::timed_out;
+
+        if (connectFuture.wait_for(std::chrono::seconds(15)) ==
+            std::future_status::ready) {
+            connectError = connectFuture.get();
+        }
+
+        if (isStopped()) {
+            return {false, 130, 0, {}, false};
+        }
+
+        if (!connectError) {
+            break;
+        }
+
+        if (argc >= 2) {
+            throw boost::system::system_error(connectError);
+        }
+
+        std::cout << "Could not connect: " << connectError.message() << '\n';
+
+        // The old socket may still be connecting. Replace it on the I/O
+        // thread, which is also where the signal handler reads it.
+        std::promise<void> replaced;
+        boost::asio::post(ioContext, [this, &replaced]() {
+            (void)tcpConnection->asyncClose();
+            tcpConnection =
+                std::make_shared<bingo::network::TcpConnection>(ioContext);
+            replaced.set_value();
+        });
+        replaced.get_future().wait();
     }
 
     std::cout << "Connected to BINGO Server!\n";

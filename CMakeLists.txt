@@ -329,6 +329,16 @@ if(UNIX)
             COMMAND bingo_terminal_input_tests
     )
     set_tests_properties(TerminalInputTests PROPERTIES TIMEOUT 30)
+
+    add_executable(bingo_client_startup_tests
+            tests/ClientStartupTests.cpp
+    )
+    set_project_options(bingo_client_startup_tests)
+    add_dependencies(bingo_client_startup_tests bingo_client)
+    add_test(NAME ClientStartupTests
+            COMMAND bingo_client_startup_tests $<TARGET_FILE:bingo_client>
+    )
+    set_tests_properties(ClientStartupTests PROPERTIES TIMEOUT 60)
 endif()
 
 # Leave-room and send timeout tests
